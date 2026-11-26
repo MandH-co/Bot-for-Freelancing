@@ -1,5 +1,5 @@
 """
-Telegram bot for JobRadar.
+Telegram bot for Freelancer_Bot (JobRadar engine).
 
 LOGIN FLOW (Phase 3 — username + 6-digit code via bot):
   1. User opens dashboard → "Login with Telegram" → enters their Telegram username
@@ -26,6 +26,7 @@ from .database import (
     register_telegram_user, get_user_by_telegram_id,
     get_user_by_username, create_login_code,
     create_registration_code,
+    get_bot_meta, set_bot_meta,
 )
 
 logger = logging.getLogger(__name__)
@@ -50,6 +51,28 @@ async def send_text(chat_id: int, text: str) -> bool:
     except Exception as e:
         logger.error(f"Telegram send_text failed: {e}")
         return False
+
+
+async def send_text_get_id(chat_id: int, text: str) -> Optional[int]:
+    """Like send_text but returns the new message's id (None on failure).
+    Needed by the owner-relay so we can map an owner's reply back to the
+    original user chat."""
+    if not settings.TELEGRAM_BOT_TOKEN:
+        return None
+    url = TELEGRAM_API.format(token=settings.TELEGRAM_BOT_TOKEN, method="sendMessage")
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.post(url, data={
+                "chat_id": chat_id,
+                "text": text[:4096],
+                "parse_mode": "HTML",
+            })
+            resp.raise_for_status()
+            result = resp.json().get("result") or {}
+            return result.get("message_id")
+    except Exception as e:
+        logger.error(f"Telegram send_text_get_id failed: {e}")
+        return None
 
 
 async def send_photo(chat_id: int, photo_path: str, caption: str) -> bool:
@@ -177,6 +200,92 @@ async def notify_job(job: dict, chat_id_override: Optional[int] = None,
 
 # tg_user_id → {"awaiting": "cv" | None}
 _bot_states: dict = {}
+
+
+# ---------------------------------------------------------------------------
+# Owner relay (2026-11) — human takeover support
+#
+# The bot is connected to the "main" Telegram accounts of the owners (the
+# app owner + their friend). Every non-command message a REGULAR user sends
+# is relayed to each owner with a small header identifying the user. When an
+# owner REPLIES to that relayed message, the bot delivers the reply back to
+# the original user as a "team reply". This effectively lets the owners
+# interfere and chat as the bot.
+#
+# Owner accounts can be registered in two ways:
+#   1. TELEGRAM_OWNER_IDS env var (comma-separated numeric Telegram IDs).
+#   2. At runtime: the first accounts to send /iamowner (max 3) — persisted
+#      in the bot_meta DB table so they survive restarts.
+# ---------------------------------------------------------------------------
+
+# (owner_chat_id, relayed_message_id) → (user_chat_id, user_display_name)
+_relay_map: dict = {}
+_MAX_OWNERS = 3
+
+
+def _owner_ids() -> list:
+    """Merged owner IDs from env var + bot_meta table (deduplicated, ordered)."""
+    ids = []
+    raw = (settings.TELEGRAM_OWNER_IDS or "")
+    for part in raw.split(","):
+        part = part.strip()
+        if part.lstrip("-").isdigit() and int(part) not in ids:
+            ids.append(int(part))
+    stored = get_bot_meta("owner_ids") or ""
+    for part in stored.split(","):
+        part = part.strip()
+        if part.lstrip("-").isdigit() and int(part) not in ids:
+            ids.append(int(part))
+    return ids
+
+
+def _save_owner_id(tg_user_id: int) -> bool:
+    """Persist an owner ID to the bot_meta table (used by /iamowner)."""
+    stored = get_bot_meta("owner_ids") or ""
+    ids = []
+    for part in stored.split(","):
+        part = part.strip()
+        if part.lstrip("-").isdigit() and int(part) not in ids:
+            ids.append(int(part))
+    if tg_user_id in ids:
+        return True
+    if len(ids) >= _MAX_OWNERS:
+        return False
+    ids.append(tg_user_id)
+    return set_bot_meta("owner_ids", ",".join(map(str, ids)))
+
+
+def _is_owner(tg_user_id: int) -> bool:
+    return tg_user_id in _owner_ids()
+
+
+async def _relay_to_owners(sender: dict, text: str, user_chat_id: int) -> bool:
+    """Forward a user's message to every owner account.
+    Returns True if at least one owner received it."""
+    owners = _owner_ids()
+    if not owners:
+        return False
+    sender = sender or {}
+    tid = sender.get("id") or user_chat_id
+    first_name = sender.get("first_name") or ""
+    uname = sender.get("username") or ""
+    display = first_name or (f"@{uname}" if uname else f"user {tid}")
+    ident = f"@{uname}" if uname else "(no @username)"
+    header = (
+        f"📩 <b>User message</b>\n"
+        f"👤 <b>{display}</b> {ident} · id=<code>{tid}</code>\n"
+        f"↩️ <i>Reply to THIS message to answer them.</i>\n"
+        f"─────────────\n"
+    )
+    delivered = False
+    for oc in owners:
+        if oc == user_chat_id:
+            continue  # never relay a user back to themselves
+        mid = await send_text_get_id(oc, header + text[:3500])
+        if mid:
+            _relay_map[(oc, mid)] = (user_chat_id, display)
+            delivered = True
+    return delivered
 
 
 def _field_keyboard():
@@ -431,10 +540,30 @@ async def handle_update(update: dict) -> Optional[dict]:
         )
         return {"status": "cv_document"}
 
+    # ---- Owner relay: an owner replying to a forwarded user message ----
+    # (checked before commands — replies are almost never slash-commands)
+    reply = message.get("reply_to_message") or {}
+    is_owner = _is_owner(tg_user_id)
+    if is_owner and reply and text and not text.startswith("/"):
+        mapped = _relay_map.get((chat_id, reply.get("message_id")))
+        if mapped:
+            uchat, udisp = mapped
+            await send_text(uchat,
+                f"💬 <b>{settings.APP_NAME} team</b> replied to you:\n\n{text[:3500]}")
+            await send_text(chat_id, f"✅ Delivered to {udisp}.")
+            return {"status": "owner_reply_relayed"}
+
     if text.startswith("/start"):
         # Register the user IMMEDIATELY. They can now log in by username + code.
         existing = get_user_by_telegram_id(tg_user_id)
         register_telegram_user(tg_user_id, chat_id, username, first_name)
+
+        # (2026-11 rebrand) The FIRST message every new visitor sees — exact
+        # wording per the owner's spec, sent before any onboarding step.
+        await send_text(chat_id,
+            "Hi we provide You with freelance opportunities as well as low price "
+            "subscribtion ai tools...:))"
+        )
 
         bot_link = settings.WEBAPP_PUBLIC_URL or "(the dashboard URL)"
         bot_username = settings.TELEGRAM_BOT_USERNAME or "our_bot"
@@ -485,7 +614,7 @@ async def handle_update(update: dict) -> Optional[dict]:
                 result = await send_registration_code_to_user(effective_username)
                 if result.get("ok"):
                     await send_text(chat_id,
-                        f"✅ <b>Welcome to Elyano Job Finder, {first_name or username or 'friend'}!</b>\n\n"
+                        f"✅ <b>Welcome to {settings.APP_NAME}, {first_name or username or 'friend'}!</b>\n\n"
                         f"I just sent your 6-digit registration code above.\n\n"
                         f"👉 Go back to the dashboard, enter the code, then choose a username and password "
                         f"to finish creating your account.\n"
@@ -511,7 +640,7 @@ async def handle_update(update: dict) -> Optional[dict]:
 
         if not username and not auto_sent_code and not auto_sent_reg_code:
             await send_text(chat_id,
-                f"👋 Welcome to Elyano Job Finder, {first_name or 'friend'}!\n\n"
+                f"👋 Welcome to {settings.APP_NAME}, {first_name or 'friend'}!\n\n"
                 f"⚠️ <b>Important:</b> Your Telegram account doesn't have a public username set, "
                 f"so you can't log in to the dashboard yet.\n\n"
                 f"To fix this:\n"
@@ -531,7 +660,7 @@ async def handle_update(update: dict) -> Optional[dict]:
 
             if not field_key:
                 await _send_field_keyboard(chat_id,
-                    f"👋 <b>أهلاً {first_name or username}!</b> أنا بوت <b>Elyano Job Finder</b> — "
+                    f"👋 <b>أهلاً {first_name or username}!</b> أنا بوت <b>{settings.APP_NAME}</b> — "
                     f"بجيبلك أفضل مشاريع <b>الفريلانس</b> من عدة مواقع كل يوم 🇪🇬\n\n"
                     f"<b>الخطوة 1 من 2:</b> اختار مجالك من القايمة: 👇\n\n"
                     f"<i>(Step 1 of 2: pick your freelance field below — "
@@ -564,7 +693,7 @@ async def handle_update(update: dict) -> Optional[dict]:
 
     elif text == "/help":
         await send_text(chat_id,
-            "<b>Elyano Job Finder — فريلانس 🇪🇬</b>\n\n"
+            f"<b>{settings.APP_NAME} — فريلانس 🇪🇬</b>\n\n"
             "Commands:\n"
             "/start — تسجيل / إعادة الإعداد (Register / setup)\n"
             "/jobs — بحث فوري عن مشاريع جديدة (Search freelance gigs now)\n"
@@ -572,6 +701,8 @@ async def handle_update(update: dict) -> Optional[dict]:
             "/cv — تحديث السيرة الذاتية (Upload/replace your CV)\n"
             "/skip — تخطي رفع السيرة (Skip CV upload)\n"
             "/profile — حالة ملفك (Your setup status)\n"
+            "/myid — اعرف الـ ID بتاعك (Show your Telegram account ID)\n"
+            "/iamowner — تسجيل حسابك كمالك للبوت (Register as a bot owner)\n"
             "/help — المساعدة\n\n"
             "<b>How it works:</b>\n"
             "1. Pick your freelance field\n"
@@ -626,8 +757,89 @@ async def handle_update(update: dict) -> Optional[dict]:
         await _run_user_scan(tg_user_id, chat_id)
         return {"status": "scan_started"}
 
-    # Any other text: hint
+    # ---- Owner-relay commands ----
+    elif text == "/myid":
+        await send_text(chat_id,
+            f"🆔 Your Telegram account ID is:\n<code>{tg_user_id}</code>\n\n"
+            f"Send <b>/iamowner</b> to register this account as a bot owner — "
+            f"users' messages will be forwarded to you and your replies go back to them.")
+        return {"status": "myid_sent"}
+
+    elif text == "/iamowner":
+        if is_owner:
+            await send_text(chat_id, "✅ You are already registered as an owner of this bot.")
+        elif _save_owner_id(tg_user_id):
+            await send_text(chat_id,
+                "👑 <b>You are now a bot owner.</b>\n\n"
+                "From now on:\n"
+                "• Every message users send to this bot is forwarded to you.\n"
+                "• Reply to a forwarded message and your reply is delivered to that user as the bot.\n\n"
+                f"Owners so far: {', '.join('<code>' + str(i) + '</code>' for i in _owner_ids())}\n"
+                "Let your friend send /iamowner too (max 3 owners).")
+        else:
+            await send_text(chat_id,
+                f"⚠️ Owner slots are full ({_MAX_OWNERS}). "
+                f"An existing owner can use /addowner <user_id> to manage the list.")
+        return {"status": "iamowner"}
+
+    elif text.startswith("/addowner"):
+        if not is_owner:
+            await send_text(chat_id, "⚠️ Only owners can add owners.")
+            return {"status": "addowner_denied"}
+        parts = text.split()
+        if len(parts) < 2 or not parts[1].lstrip("-").isdigit():
+            await send_text(chat_id,
+                "Usage: <code>/addowner &lt;user_id&gt;</code> — ask your friend to send /myid to the bot to get their ID.")
+            return {"status": "addowner_usage"}
+        new_id = int(parts[1])
+        if _save_owner_id(new_id):
+            await send_text(chat_id,
+                f"👑 Added owner <code>{new_id}</code>. Owners: "
+                + ", ".join(f"<code>{i}</code>" for i in _owner_ids()))
+            await send_text(new_id,
+                "👑 You were added as an owner of this bot. User messages will now be "
+                "forwarded to you — reply to any forwarded message to answer the user.")
+        else:
+            await send_text(chat_id, f"⚠️ Could not add — owner slots full ({_MAX_OWNERS}).")
+        return {"status": "addowner"}
+
+    elif text == "/owners":
+        if not is_owner:
+            await send_text(chat_id, "⚠️ Owners only.")
+            return {"status": "owners_denied"}
+        ids = _owner_ids()
+        await send_text(chat_id,
+            "👑 Current owners:\n" +
+            ("\n".join(f"• <code>{i}</code>" for i in ids) or "(none)"))
+        return {"status": "owners_list"}
+
+    elif text.startswith("/reply"):
+        if not is_owner:
+            await send_text(chat_id, "⚠️ Owners only.")
+            return {"status": "reply_denied"}
+        parts = text.split(None, 2)
+        if len(parts) < 3 or not parts[1].lstrip("-").isdigit():
+            await send_text(chat_id, "Usage: <code>/reply &lt;user_id&gt; &lt;text&gt;</code>")
+            return {"status": "reply_usage"}
+        target, msg = int(parts[1]), parts[2]
+        ok = await send_text(target,
+            f"💬 <b>{settings.APP_NAME} team</b> replied to you:\n\n{msg[:3500]}")
+        await send_text(chat_id,
+            "✅ Delivered." if ok else "⚠️ Could not deliver — the user may have never sent /start to the bot.")
+        return {"status": "owner_reply_direct"}
+
+    # Any other text → relay to the owners (human takeover) or fall back to a hint
     elif text:
+        if is_owner:
+            await send_text(chat_id,
+                "ℹ️ You're an owner — to answer a user, reply to one of their forwarded "
+                "messages (or use /reply <user_id> <text>).")
+            return {"status": "owner_plain_text"}
+        relayed = await _relay_to_owners(message.get("from") or {}, text, chat_id)
+        if relayed:
+            await send_text(chat_id,
+                "📩 Your message has been forwarded to our team — they will reply to you here shortly.")
+            return {"status": "relayed_to_owners"}
         bot_link = settings.WEBAPP_PUBLIC_URL or "(the dashboard URL)"
         await send_text(chat_id,
             f"👋 Hi {first_name or 'there'}! أنا بوت الفريلانس 🇪🇬\n\n"
@@ -716,7 +928,7 @@ async def send_login_code_to_user(username: str) -> dict:
     else:
         display = user.get("first_name") or "there"
     msg = (
-        f"🔐 <b>JobRadar Login Code</b>\n\n"
+        f"🔐 <b>{settings.APP_NAME} Login Code</b>\n\n"
         f"Hi {display}, here is your one-time login code:\n\n"
         f"<code>{code}</code>\n\n"
         f"⏱️ It expires in 10 minutes.\n"
@@ -812,7 +1024,7 @@ async def send_registration_code_to_user(username: str) -> dict:
     else:
         display = user.get("first_name") or "there"
     msg = (
-        f"📝 <b>JobRadar Registration Code</b>\n\n"
+        f"📝 <b>{settings.APP_NAME} Registration Code</b>\n\n"
         f"Hi {display}, here is your one-time registration code:\n\n"
         f"<code>{code}</code>\n\n"
         f"⏱️ It expires in 10 minutes.\n"

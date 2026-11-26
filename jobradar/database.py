@@ -228,6 +228,16 @@ CREATE INDEX IF NOT EXISTS idx_reg_codes_method_identifier
 
 -- Profile fields (2026-07) — let users build a profile with photo, bio, skills, etc.
 -- Added via idempotent ALTER TABLE migrations below for existing databases.
+
+-- Bot metadata (2026-11) — tiny key-value store for bot-level settings that
+-- must survive restarts. Used mainly for the owner-relay feature: the list
+-- of "main" Telegram accounts (owner IDs) that user messages get forwarded
+-- to, and that can reply back through the bot.
+CREATE TABLE IF NOT EXISTS bot_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT,
+    updated_at TEXT
+);
 """
 
 # Migrations for existing databases (idempotent — safe to run multiple times)
@@ -758,6 +768,37 @@ def get_user_by_session(session_token: str) -> Optional[Dict[str, Any]]:
             (session_token, datetime.utcnow().isoformat())
         ).fetchone()
         return dict(row) if row else None
+
+
+# ---------------------------------------------------------------------------
+# Bot metadata (key-value store) — used by the owner-relay feature
+# ---------------------------------------------------------------------------
+
+def get_bot_meta(key: str) -> Optional[str]:
+    """Read a value from the bot_meta key-value table (None if missing)."""
+    try:
+        with get_conn() as conn:
+            row = conn.execute("SELECT value FROM bot_meta WHERE key = ?", (key,)).fetchone()
+            return row[0] if row else None
+    except Exception as e:
+        logger.error(f"get_bot_meta({key}) failed: {e}")
+        return None
+
+
+def set_bot_meta(key: str, value: str) -> bool:
+    """Upsert a value into the bot_meta key-value table."""
+    try:
+        with get_conn() as conn:
+            conn.execute(
+                "INSERT INTO bot_meta (key, value, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                (key, value, datetime.utcnow().isoformat()),
+            )
+            conn.commit()
+        return True
+    except Exception as e:
+        logger.error(f"set_bot_meta({key}) failed: {e}")
+        return False
 
 
 def get_user_by_telegram_id(telegram_user_id: int) -> Optional[Dict[str, Any]]:
