@@ -5,7 +5,7 @@ Configuration for JobRadar — global edition.
 
 import os
 from dataclasses import dataclass, field
-from typing import List, Dict
+from typing import List, Dict, Optional
 
 try:
     from dotenv import load_dotenv
@@ -774,6 +774,218 @@ def get_keyword(category_key: str, country_code: str) -> str:
 
 def countries_by_region(region_code: str) -> List[Country]:
     return [c for c in COUNTRIES.values() if c.region == region_code]
+
+
+# ---------------------------------------------------------------------------
+# FREELANCING MODE (2026-11 pivot)
+# ---------------------------------------------------------------------------
+# The app now focuses ONLY on freelancing jobs for users in EGYPT.
+#
+# FREELANCE_FIELDS defines the "field of interest" taxonomy. The bot asks each
+# user to pick ONE field, parses their CV for skills, and then only sends
+# freelance jobs that match the field + CV skills.
+#
+# Each field has:
+#   key         stable identifier stored in users.field_of_interest
+#   label_en    English label (dashboard)
+#   label_ar    Arabic label (bot messages — users are Egyptian, most
+#               communicate in Arabic)
+#   icon        emoji shown in the UI/bot
+#   keywords    English search keywords for this field (used on freelance
+#               platforms and SERPs)
+#   keywords_ar Arabic search keywords (Mostaql and Arabic SERP queries)
+#   skills      skill keywords used BOTH for CV-skill extraction and for
+#               matching scraped jobs to the user's profile
+
+@dataclass
+class FreelanceField:
+    key: str
+    label_en: str
+    label_ar: str
+    icon: str
+    keywords: str          # English keywords (space separated)
+    keywords_ar: str       # Arabic keywords
+    skills: List[str]      # bilingual skill keywords (EN + AR)
+
+
+FREELANCE_FIELDS: Dict[str, FreelanceField] = {
+    "design": FreelanceField(
+        key="design",
+        label_en="Graphic & UI/UX Design",
+        label_ar="تصميم جرافيك وواجهات",
+        icon="🎨",
+        keywords="design graphic ui ux logo figma illustrator photoshop banner branding",
+        keywords_ar="تصميم شعار هوية بصرية تصميم جرافيك واجهة مستخدم",
+        skills=[
+            "photoshop", "illustrator", "figma", "adobe xd", "canva", "indesign",
+            "ui", "ux", "logo design", "branding", "typography", "sketch",
+            "تصميم", "فوتوشوب", "الستريتور", "فيجما", "هوية بصرية", "شعارات",
+        ],
+    ),
+    "development": FreelanceField(
+        key="development",
+        label_en="Web & Software Development",
+        label_ar="برمجة وتطوير مواقع",
+        icon="💻",
+        keywords="web development programmer website wordpress php laravel python javascript backend frontend",
+        keywords_ar="برمجة موقع تطبيق ويب سكربت برمجة لارافيل ووردبريس",
+        skills=[
+            "python", "javascript", "typescript", "php", "laravel", "wordpress",
+            "react", "vue", "angular", "node.js", "html", "css", "django",
+            "flask", "sql", "mysql", "postgresql", "mongodb", "api", "git",
+            "برمجة", "بايثون", "جافاسكربت", "ووردبريس", "لارافيل", "قواعد البيانات",
+        ],
+    ),
+    "mobile": FreelanceField(
+        key="mobile",
+        label_en="Mobile App Development",
+        label_ar="تطوير تطبيقات الموبايل",
+        icon="📱",
+        keywords="mobile app android ios flutter react native kotlin swift",
+        keywords_ar="تطبيق موبايل أندرويد ايفون فلاتر تطبيقات جوال",
+        skills=[
+            "flutter", "react native", "android", "kotlin", "swift", "ios",
+            "firebase", "mobile app", "dart", "java",
+            "فلاتر", "أندرويد", "اندرويد", "ايفون", "تطبيقات موبايل",
+        ],
+    ),
+    "writing": FreelanceField(
+        key="writing",
+        label_en="Content Writing & Copywriting",
+        label_ar="كتابة المحتوى",
+        icon="✍️",
+        keywords="content writing copywriting article blog writer seo writing ebook ghostwriting",
+        keywords_ar="كتابة محتوى مقالات كتابة إعلانية سيرة ذاتية تدوين",
+        skills=[
+            "copywriting", "content writing", "seo", "blogging", "proofreading",
+            "editing", "ghostwriting", "article writing", "creative writing",
+            "كتابة", "صياغة", "تحرير", "تدقيق لغوي", "محتوى",
+        ],
+    ),
+    "translation": FreelanceField(
+        key="translation",
+        label_en="Translation & Languages",
+        label_ar="ترجمة لغات",
+        icon="🌐",
+        keywords="translation translator translate arabic english transcription subtitling localization",
+        keywords_ar="ترجمة مترجم تعريب ترجمة فورية ترجمة نصوص",
+        skills=[
+            "translation", "transcription", "subtitling", "localization",
+            "arabic", "english", "french", "german", "spanish", "turkish",
+            "ترجمة", "تعريب", "ترجمة فورية", "مترجم",
+        ],
+    ),
+    "marketing": FreelanceField(
+        key="marketing",
+        label_en="Digital Marketing & Social Media",
+        label_ar="تسويق إلكتروني وسوشيال ميديا",
+        icon="📈",
+        keywords="digital marketing social media seo sem facebook ads google ads instagram tiktok email marketing",
+        keywords_ar="تسويق إلكتروني سوشيال ميديا اعلانات ممول إدارة صفحات تسويق",
+        skills=[
+            "seo", "sem", "google ads", "facebook ads", "social media",
+            "instagram", "tiktok", "email marketing", "content strategy",
+            "analytics", "hubspot", "mailchimp",
+            "تسويق", "سوشيال ميديا", "إعلانات ممولة", "ادارة صفحات", "سيو",
+        ],
+    ),
+    "video": FreelanceField(
+        key="video",
+        label_en="Video Editing & Animation",
+        label_ar="مونتاج فيديو وأنيميشن",
+        icon="🎬",
+        keywords="video editing animation after effects premiere motion graphics 2d animation explainer video",
+        keywords_ar="مونتاج فيديو مونتاج موشن جرافيك انيميشن تعديل فيديو",
+        skills=[
+            "after effects", "premiere pro", "davinci resolve", "final cut",
+            "motion graphics", "video editing", "animation", "3d", "blender",
+            "capcut",
+            "مونتاج", "موشن جرافيك", "افتر افكت", "بريمير", "تعديل فيديو",
+        ],
+    ),
+    "data_entry": FreelanceField(
+        key="data_entry",
+        label_en="Data Entry & Office Work",
+        label_ar="إدخال بيانات وأعمال مكتبية",
+        icon="⌨️",
+        keywords="data entry excel typing spreadsheet virtual assistant admin support web research",
+        keywords_ar="إدخال بيانات اكسل كتابة أرشفة بيانات معالجة بيانات",
+        skills=[
+            "excel", "data entry", "typing", "google sheets", "spreadsheet",
+            "word", "pdf", "web research", "office",
+            "إدخال بيانات", "اكسل", "إكسل", "كتابة", "أرشفة", "جداول",
+        ],
+    ),
+    "ai_data": FreelanceField(
+        key="ai_data",
+        label_en="AI, Data & Machine Learning",
+        label_ar="ذكاء اصطناعي وتحليل بيانات",
+        icon="🤖",
+        keywords="ai machine learning data science data analysis chatgpt prompt engineering python data scraping",
+        keywords_ar="ذكاء اصطناعي تحليل بيانات تعلم آلة بايثون بيانات",
+        skills=[
+            "machine learning", "data science", "data analysis", "pandas",
+            "numpy", "tensorflow", "pytorch", "power bi", "tableau", "sql",
+            "chatgpt", "prompt engineering", "llm", "nlp",
+            "ذكاء اصطناعي", "تحليل بيانات", "تعلم آلة", "بايثون", "بور بي آي",
+        ],
+    ),
+    "sales": FreelanceField(
+        key="sales",
+        label_en="Sales & Customer Support",
+        label_ar="مبيعات ودعم عملاء",
+        icon="🤝",
+        keywords="sales customer support telemarketing lead generation call center customer service",
+        keywords_ar="مبيعات دعم عملاء خدمة عملاء تليفونات تجارية توليد عملاء",
+        skills=[
+            "sales", "customer service", "telemarketing", "lead generation",
+            "crm", "cold calling", "zendesk", "support",
+            "مبيعات", "دعم فني", "خدمة عملاء", "عملاء محتملين",
+        ],
+    ),
+    "teaching": FreelanceField(
+        key="teaching",
+        label_en="Teaching & Online Courses",
+        label_ar="تدريس ودروس أونلاين",
+        icon="🎓",
+        keywords="teaching tutoring online course mathematics physics english teacher quran arabic lessons",
+        keywords_ar="تدريس دروس خصوصية معلم رياضيات لغة انجليزية محاضرات",
+        skills=[
+            "tutoring", "teaching", "curriculum", "mathematics", "physics",
+            "english teacher", "arabic teacher", "online course",
+            "تدريس", "دروس خصوصية", "معلم", "رياضيات", "لغة إنجليزية", "قرآن",
+        ],
+    ),
+    "admin_support": FreelanceField(
+        key="admin_support",
+        label_en="Virtual Assistant & Admin",
+        label_ar="مساعد إداري ومهام افتراضية",
+        icon="🗂️",
+        keywords="virtual assistant admin support personal assistant scheduling email management research",
+        keywords_ar="مساعد افتراضي مساعد إداري مهام إدارية تنظيم جدول",
+        skills=[
+            "virtual assistant", "email management", "scheduling", "calendly",
+            "notion", "trello", "asana", "admin support", "customer follow up",
+            "مساعد افتراضي", "مساعد إداري", "تنظيم", "مواعيد",
+        ],
+    ),
+}
+
+
+def get_freelance_field(key: str) -> Optional["FreelanceField"]:
+    return FREELANCE_FIELDS.get(key)
+
+
+def field_label(field_key: str, lang: str = "en") -> str:
+    """Human label for a freelance field key ('en' or 'ar')."""
+    f = FREELANCE_FIELDS.get(field_key)
+    if not f:
+        return field_key or "general"
+    return f.label_ar if lang == "ar" else f.label_en
+
+
+# Country code for ALL users of the app (the app serves EGYPT only).
+HOME_COUNTRY_CODE = "EG"
 
 
 # ---------------------------------------------------------------------------

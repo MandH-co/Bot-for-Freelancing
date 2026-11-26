@@ -1355,33 +1355,6 @@
   </div>
 </div>
 
-<!-- ============== REGION COUNTRIES MODAL ============== -->
-<!-- Opens when a continent box is clicked. Shows the countries in that
-     region so the user can pick them directly without leaving the page. -->
-<div class="region-modal-overlay" id="regionModalOverlay" onclick="if(event.target===this) closeRegionModal();">
-  <div class="region-modal glass">
-    <div class="region-modal-header">
-      <div class="icon" id="regionModalIcon">🌍</div>
-      <div class="title-block">
-        <h3 id="regionModalTitle">Region</h3>
-        <div class="sub" id="regionModalSub">0 countries available</div>
-      </div>
-      <button class="region-modal-close" onclick="closeRegionModal()" aria-label="Close">&times;</button>
-    </div>
-    <div class="select-all-bar">
-      <div>
-        <button class="ghost" onclick="selectAllInModal(true)">✓ Select all</button>
-        <button class="ghost" onclick="selectAllInModal(false)" style="margin-left:8px;">✗ Clear</button>
-      </div>
-      <div class="selected-count" id="regionModalCount">0 selected</div>
-    </div>
-    <div class="country-grid" id="regionModalGrid"></div>
-    <div class="login-actions" style="margin-top:18px;">
-      <button class="primary" onclick="confirmRegionModal()">Done ✓</button>
-    </div>
-  </div>
-</div>
-
 <!-- ============== MAIN ============== -->
 <div class="main-container">
 
@@ -1398,70 +1371,38 @@
     <button class="p2-tab" data-tab="admin" id="adminTabBtn" onclick="switchTab('admin')" style="display:none;">🛡️ Admin</button>
   </div>
 
-  <!-- Scan Tab (Wizard + Jobs) -->
+  <!-- Scan Tab (2026-11: Freelancing mode) -->
   <div class="p2-panel" id="tab-scan">
   <div class="wizard glass">
-    <div class="step-indicator">
-      <div class="step-dot active" id="dot1"><div class="num">1</div> Region</div>
-      <div class="step-line"></div>
-      <div class="step-dot" id="dot2"><div class="num">2</div> Countries</div>
-      <div class="step-line"></div>
-      <div class="step-dot" id="dot3"><div class="num">3</div> Roles</div>
-      <div class="step-line"></div>
-      <div class="step-dot" id="dot4"><div class="num">4</div> Search</div>
-    </div>
-
-    <!-- Step 1: Regions -->
-    <div class="step-panel active" id="panel1">
-      <div class="step-title">🌍 Pick a region</div>
-      <div class="step-subtitle">Click one or more regions to see their countries.</div>
-      <div class="region-grid" id="regionGrid"></div>
-    </div>
-
-    <!-- Step 2: Countries -->
-    <div class="step-panel" id="panel2">
-      <div class="step-title">🌎 Select countries</div>
-      <div class="step-subtitle">Tick the countries you want to search for jobs in.</div>
-      <div class="select-all-bar">
-        <div>
-          <button class="ghost" onclick="selectAllCountries(true)">✓ Select all</button>
-          <button class="ghost" onclick="selectAllCountries(false)" style="margin-left:8px;">✗ Clear</button>
-        </div>
-        <div class="selected-count" id="countryCount">0 countries selected</div>
+    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:6px;">
+      <div>
+        <div style="font-size:22px; font-weight:800; color:#e2e8f0;">🇪🇬 Freelance Jobs for Egypt</div>
+        <div style="font-size:13px; color:#94a3b8;">We scan Freelancer.com · مستقل Mostaql · RemoteOK · Remotive · WeWorkRemotely · LinkedIn · web search — and alert you on Telegram.</div>
       </div>
-      <div class="country-grid" id="countryGrid"></div>
+      <div style="font-size:12px; color:#4ade80; padding:6px 12px; border:1px solid rgba(74,222,128,0.3); border-radius:999px; background:rgba(74,222,128,0.08);">100% freelancing gigs</div>
     </div>
 
-    <!-- Step 3: Categories -->
-    <div class="step-panel" id="panel3">
-      <div class="step-title">💼 Pick roles</div>
-      <div class="step-subtitle">Select the types of jobs you're looking for.</div>
-      <div class="category-grid" id="categoryGrid"></div>
+    <div class="step-title" style="margin-top:18px;">🎯 Pick your fields (optional — empty = all fields)</div>
+    <div class="step-subtitle">Only gigs matching the selected fields will be saved and sent to your Telegram.</div>
+    <div class="category-grid" id="fieldChips" style="margin-top:12px;"></div>
+
+    <div class="wizard-nav" style="margin-top:20px;">
+      <span style="font-size:12px; color:#64748b;" id="fieldCount">All fields will be scanned</span>
+      <button class="primary" id="scanNowBtn" onclick="startSearch()">🔎 Scan Freelance Jobs Now</button>
     </div>
 
-    <!-- Step 4: Search -->
-    <div class="step-panel" id="panel4">
-      <div class="step-title">🚀 Ready to search</div>
-      <div class="step-subtitle">Review your selection and start the scan.</div>
-      <div id="searchSummary" style="padding:20px; background:rgba(0,0,0,0.2); border-radius:10px; margin-bottom:20px;"></div>
-      <div class="scan-banner" id="scanBanner">
-        <div class="scan-spinner"></div>
-        <div>
-          <div style="font-weight:600; color:#22d3ee;">Scan running…</div>
-          <div style="font-size:12px; color:#94a3b8;">Watch your Telegram — alerts arrive in real-time as jobs are found.</div>
-        </div>
+    <div class="scan-banner" id="scanBanner">
+      <div class="scan-spinner"></div>
+      <div>
+        <div style="font-weight:600; color:#22d3ee;">Scan running…</div>
+        <div style="font-size:12px; color:#94a3b8;">Watch your Telegram — matching freelance gigs arrive in real-time as they're found.</div>
       </div>
-    </div>
-
-    <div class="wizard-nav">
-      <button class="ghost" id="backBtn" onclick="prevStep()" style="visibility:hidden;">← Back</button>
-      <button class="primary" id="nextBtn" onclick="nextStep()">Continue →</button>
     </div>
   </div>
   <!-- Jobs table (inside scan tab) -->
   <div class="jobs-section glass">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
-      <h2 style="margin:0;">📋 Recently discovered jobs</h2>
+      <h2 style="margin:0;">📋 Recently discovered freelance gigs</h2>
       <button class="ghost" onclick="exportCsv()" id="exportCsvBtn" style="display:none;">⬇️ Export CSV</button>
     </div>
     <div id="jobsTable"></div>
@@ -1508,18 +1449,30 @@
               <input type="text" id="profileFirstName" placeholder="e.g. Mustafa Ahmed" autocomplete="name" maxlength="100">
             </div>
             <div class="profile-field">
-              <label>Job title</label>
-              <input type="text" id="profileJobTitle" placeholder="e.g. Delivery Driver" maxlength="100">
+              <label>Field of interest (freelance) — مجالك</label>
+              <select id="profileField" style="width:100%; padding:10px 12px; border-radius:10px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.12); color:#e2e8f0;">
+                <option value="">— Not set —</option>
+              </select>
             </div>
           </div>
           <div class="profile-field-row">
             <div class="profile-field">
-              <label>Location (city, country)</label>
-              <input type="text" id="profileLocation" placeholder="e.g. Cairo, Egypt" maxlength="120">
+              <label>Job title</label>
+              <input type="text" id="profileJobTitle" placeholder="e.g. Graphic Designer" maxlength="100">
             </div>
+            <div class="profile-field">
+              <label>Location (city, country)</label>
+              <input type="text" id="profileLocation" placeholder="e.g. Cairo, Egypt" maxlength="120" value="Egypt">
+            </div>
+          </div>
+          <div class="profile-field-row">
             <div class="profile-field">
               <label>Phone</label>
               <input type="tel" id="profilePhone" placeholder="e.g. +20 100 123 4567" maxlength="30">
+            </div>
+            <div class="profile-field">
+              <label>Experience (years)</label>
+              <input type="number" id="profileExperienceYears" placeholder="e.g. 5" min="0" max="80">
             </div>
           </div>
           <div class="profile-field">
@@ -1532,17 +1485,13 @@
           </div>
           <div class="profile-field-row">
             <div class="profile-field">
-              <label>Experience (years)</label>
-              <input type="number" id="profileExperienceYears" placeholder="e.g. 5" min="0" max="80">
-            </div>
-            <div class="profile-field">
               <label>Website</label>
               <input type="url" id="profileWebsite" placeholder="https://your-site.com" maxlength="200">
             </div>
-          </div>
-          <div class="profile-field">
-            <label>LinkedIn</label>
-            <input type="url" id="profileLinkedin" placeholder="https://linkedin.com/in/you" maxlength="200">
+            <div class="profile-field">
+              <label>LinkedIn</label>
+              <input type="url" id="profileLinkedin" placeholder="https://linkedin.com/in/you" maxlength="200">
+            </div>
           </div>
           <div class="profile-save-row">
             <button class="primary" id="profileSaveBtn" onclick="saveProfile()">💾 Save profile</button>
@@ -1554,11 +1503,12 @@
 
           <h3>📄 Your CV / Resume</h3>
           <div class="cv-upload-zone">
-            <input type="file" id="resumeFile" accept=".pdf,.doc,.docx" style="display:none;" onchange="uploadResume()">
+            <input type="file" id="resumeFile" accept=".pdf,.doc,.docx,.txt" style="display:none;" onchange="uploadResume()">
             <button class="primary" onclick="document.getElementById('resumeFile').click()">📤 Upload CV</button>
             <button class="ghost" onclick="downloadResume()" style="margin-left:8px;">⬇️ Download</button>
             <div class="cv-status" id="cvStatus">No CV uploaded yet.</div>
-            <p style="color:#475569; font-size:11px; margin-top:8px;">PDF, DOC, or DOCX. Max 5 MB.</p>
+            <div class="cv-status" id="cvSkillsStatus" style="margin-top:8px;"></div>
+            <p style="color:#475569; font-size:11px; margin-top:8px;">PDF, DOC, DOCX, or TXT. Max 5 MB. We analyze your CV to detect your skills and match you with the right freelance gigs.</p>
           </div>
         </div>
       </div>
@@ -1618,7 +1568,7 @@
       <div style="padding:16px 20px; border-bottom:1px solid rgba(255,255,255,0.05);">
         <button class="primary" onclick="adminScanNow()">⚡ Trigger scan now</button>
         <span style="margin-left:12px; font-size:12px; color:#94a3b8;">
-          This will scan ALL countries and ALL categories.
+          This triggers a freelance scan across all platforms for all users' fields.
         </span>
       </div>
       <div id="adminContent">Loading…</div>
@@ -1675,9 +1625,11 @@ const state = {
   selectedRegions: new Set(),
   selectedCountries: new Set(),
   selectedCategories: new Set(),
+  selectedFields: new Set(),
   user: null,
   regions: [],
   categories: [],
+  fields: [],
 };
 
 // ============================================================
@@ -1845,17 +1797,24 @@ async function init() {
     }
   } catch (e) { console.error(e); }
 
-  // Load regions
-  const r1 = await fetch('/api/regions');
-  const d1 = await r1.json();
-  state.regions = d1.regions;
-  renderRegions();
-
-  // Load categories
-  const r2 = await fetch('/api/categories');
-  const d2 = await r2.json();
-  state.categories = d2.categories;
-  renderCategories();
+  // Load freelance fields (2026-11 freelancing mode) — replaces the old
+  // region/country/category wizard.
+  try {
+    const rf = await fetch('/api/fields');
+    const df = await rf.json();
+    state.fields = df.fields || [];
+    renderFieldChips();
+  } catch (e) {
+    console.error('fields load failed:', e);
+    // Fallback: a minimal chip list so the scan tab is still usable
+    state.fields = [
+      { key: 'design', label_en: 'Design', label_ar: 'تصميم', icon: '🎨' },
+      { key: 'development', label_en: 'Development', label_ar: 'برمجة', icon: '💻' },
+      { key: 'writing', label_en: 'Writing', label_ar: 'كتابة', icon: '✍️' },
+      { key: 'marketing', label_en: 'Marketing', label_ar: 'تسويق', icon: '📈' },
+    ];
+    renderFieldChips();
+  }
 
   // Load jobs
   await loadJobs();
@@ -2472,6 +2431,18 @@ async function loadProfile() {
       (d.experience_years !== null && d.experience_years !== undefined) ? d.experience_years : '';
     document.getElementById('profileWebsite').value = d.website || '';
     document.getElementById('profileLinkedin').value = d.linkedin || '';
+    // Freelance field of interest (2026-11)
+    await populateFieldSelect();
+    document.getElementById('profileField').value = d.field_of_interest || '';
+    // CV skills (2026-11 freelancing mode)
+    const cvSkillsEl = document.getElementById('cvSkillsStatus');
+    if (d.cv_skills && d.cv_skills.length) {
+      cvSkillsEl.innerHTML = '🛠 <b>Skills detected in your CV:</b> ' +
+        d.cv_skills.slice(0, 12).join(', ') +
+        (d.cv_skills.length > 12 ? ` … (+${d.cv_skills.length - 12} more)` : '');
+    } else {
+      cvSkillsEl.innerHTML = 'ℹ️ No skills detected yet — upload or re-upload your CV so the bot can match gigs to you.';
+    }
     // CV status (from settings)
     try {
       const sr = await fetch('/api/user/settings');
@@ -2504,6 +2475,7 @@ async function saveProfile() {
     experience_years: document.getElementById('profileExperienceYears').value || null,
     website: document.getElementById('profileWebsite').value.trim(),
     linkedin: document.getElementById('profileLinkedin').value.trim(),
+    field_of_interest: document.getElementById('profileField').value || '',
   };
   btn.disabled = true;
   status.textContent = 'Saving…';
@@ -2696,12 +2668,14 @@ async function removeApp(jobId) {
 // Phase 2: Saved searches
 // ============================================================
 async function saveCurrentSearch() {
-  if (state.selectedCountries.size === 0 || state.selectedCategories.size === 0) {
-    showToast('Pick countries and roles in the Scan tab first', true);
+  // 2026-11 freelancing mode: a "saved search" is now a set of freelance fields.
+  const fields = [...state.selectedFields];
+  if (fields.length === 0) {
+    showToast('Pick at least one freelance field in the Scan tab first', true);
     switchTab('scan');
     return;
   }
-  const name = prompt('Name this search:', `Search ${new Date().toLocaleDateString()}`);
+  const name = prompt('Name this search:', `Freelance ${new Date().toLocaleDateString()}`);
   if (!name) return;
   try {
     const r = await fetch('/api/saved-searches', {
@@ -2709,8 +2683,8 @@ async function saveCurrentSearch() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         name,
-        countries: [...state.selectedCountries],
-        categories: [...state.selectedCategories],
+        countries: ['EG'],
+        categories: fields,
         keywords: '',
       }),
     });
@@ -2836,14 +2810,26 @@ async function uploadResume() {
   const file = input.files[0];
   const formData = new FormData();
   formData.append('file', file);
+  const cvSkillsEl = document.getElementById('cvSkillsStatus');
+  if (cvSkillsEl) cvSkillsEl.innerHTML = '⏳ Analyzing your CV…';
   try {
     const r = await fetch('/api/user/resume', { method: 'POST', body: formData });
     if (r.ok) {
       const d = await r.json();
       showToast(`📄 Uploaded: ${d.filename} (${(d.size_bytes/1024).toFixed(1)} KB)`);
+      if (cvSkillsEl) {
+        if (d.skills && d.skills.length) {
+          cvSkillsEl.innerHTML = `🛠 <b>Skills detected:</b> ${d.skills.join(', ')}` +
+            (d.suggested_field ? ` — 🎯 <b>Field:</b> ${d.suggested_field}` : '');
+        } else {
+          cvSkillsEl.innerHTML = '⚠️ Uploaded, but no recognizable skills found. Try a text-based PDF/DOCX.';
+        }
+      }
       loadSettings();
+      loadProfile();
     } else {
       const e = await r.json();
+      if (cvSkillsEl) cvSkillsEl.innerHTML = '';
       showToast('Upload failed: ' + (e.detail || 'unknown'), true);
     }
   } catch (e) { showToast('Error: ' + e.message, true); }
@@ -2881,237 +2867,68 @@ function jobRowCompact(j, isFav) {
 }
 
 // ============================================================
-// Wizard navigation
+// Freelance field chips (2026-11 freelancing mode)
+// Replaces the old region/country/category wizard: Egypt-only users
+// scan freelance platforms and pick their fields of interest instead.
 // ============================================================
-function nextStep() {
-  if (state.step === 1 && state.selectedRegions.size === 0) {
-    showToast('Pick at least one region', true); return;
-  }
-  if (state.step === 2 && state.selectedCountries.size === 0) {
-    showToast('Pick at least one country', true); return;
-  }
-  if (state.step === 3 && state.selectedCategories.size === 0) {
-    showToast('Pick at least one role', true); return;
-  }
-  state.step++;
-  if (state.step > 4) state.step = 4;
-  renderStep();
-}
-
-function prevStep() {
-  state.step--;
-  if (state.step < 1) state.step = 1;
-  renderStep();
-}
-
-function renderStep() {
-  for (let i = 1; i <= 4; i++) {
-    document.getElementById('panel' + i).classList.toggle('active', i === state.step);
-    const dot = document.getElementById('dot' + i);
-    dot.classList.remove('active', 'done');
-    if (i < state.step) dot.classList.add('done');
-    if (i === state.step) dot.classList.add('active');
-  }
-  document.getElementById('backBtn').style.visibility = state.step > 1 ? 'visible' : 'hidden';
-  const next = document.getElementById('nextBtn');
-  if (state.step === 4) {
-    next.textContent = '⚡ Start search';
-    next.onclick = startSearch;
-  } else {
-    next.textContent = 'Continue →';
-    next.onclick = nextStep;
-  }
-  if (state.step === 2) renderCountries();
-  if (state.step === 4) renderSummary();
-}
-
-// ============================================================
-// Render
-// ============================================================
-function renderRegions() {
-  const grid = document.getElementById('regionGrid');
-  grid.innerHTML = state.regions.map(r => `
-    <div class="region-card glass" data-code="${r.code}" onclick="openRegionModal('${r.code}')">
-      <div class="icon">${r.icon}</div>
-      <div class="name">${r.name}</div>
-      <div class="count">${r.countries.length} countries</div>
-    </div>
-  `).join('');
-}
-
-function toggleRegion(code) {
-  // Kept for backward compat — but openRegionModal is now the primary action.
-  if (state.selectedRegions.has(code)) {
-    state.selectedRegions.delete(code);
-  } else {
-    state.selectedRegions.add(code);
-  }
-  document.querySelectorAll('.region-card').forEach(c => {
-    c.classList.toggle('selected', state.selectedRegions.has(c.dataset.code));
-  });
-}
-
-// ============================================================
-// Region modal — opens a window with the listed countries for a region
-// ============================================================
-let _currentModalRegion = null;
-
-function openRegionModal(regionCode) {
-  const region = state.regions.find(r => r.code === regionCode);
-  if (!region) return;
-  _currentModalRegion = regionCode;
-  // Mark the region as selected (so the wizard knows to include it)
-  state.selectedRegions.add(regionCode);
-  document.querySelectorAll('.region-card').forEach(c => {
-    c.classList.toggle('selected', state.selectedRegions.has(c.dataset.code));
-  });
-  // Populate the modal
-  document.getElementById('regionModalIcon').textContent = region.icon;
-  document.getElementById('regionModalTitle').textContent = region.name;
-  document.getElementById('regionModalSub').textContent =
-    `${region.countries.length} countries available — tap to select`;
-  // Render the country grid for this region only
-  const grid = document.getElementById('regionModalGrid');
-  grid.innerHTML = region.countries.map(c => `
-    <label class="country-item">
-      <input type="checkbox" data-code="${c.code}" ${state.selectedCountries.has(c.code) ? 'checked' : ''}
-             onchange="toggleCountryInModal('${c.code}', this.checked)">
-      <span class="name">${c.name}</span>
-      <span class="dial">${c.dial_code}</span>
-    </label>
-  `).join('');
-  updateRegionModalCount();
-  // Show the modal
-  document.getElementById('regionModalOverlay').classList.add('show');
-}
-
-function closeRegionModal() {
-  document.getElementById('regionModalOverlay').classList.remove('show');
-  _currentModalRegion = null;
-  // Refresh the main country grid so the wizard step 2 stays in sync
-  renderCountries();
-}
-
-function toggleCountryInModal(code, checked) {
-  if (checked) state.selectedCountries.add(code);
-  else state.selectedCountries.delete(code);
-  updateRegionModalCount();
-}
-
-function selectAllInModal(checked) {
-  document.querySelectorAll('#regionModalGrid input[type=checkbox]').forEach(cb => {
-    cb.checked = checked;
-    const code = cb.dataset.code;
-    if (checked) state.selectedCountries.add(code);
-    else state.selectedCountries.delete(code);
-  });
-  updateRegionModalCount();
-}
-
-function updateRegionModalCount() {
-  const checked = document.querySelectorAll('#regionModalGrid input[type=checkbox]:checked').length;
-  const total = document.querySelectorAll('#regionModalGrid input[type=checkbox]').length;
-  document.getElementById('regionModalCount').textContent =
-    `${checked} of ${total} selected`;
-}
-
-function confirmRegionModal() {
-  // Check if at least one country is selected; if so, keep the region selected.
-  // If none are selected, deselect the region too (user opened modal but picked nothing).
-  const region = state.regions.find(r => r.code === _currentModalRegion);
-  if (region) {
-    const anySelected = region.countries.some(c => state.selectedCountries.has(c.code));
-    if (!anySelected) {
-      state.selectedRegions.delete(_currentModalRegion);
-      document.querySelectorAll('.region-card').forEach(c => {
-        c.classList.toggle('selected', state.selectedRegions.has(c.dataset.code));
-      });
-    }
-  }
-  closeRegionModal();
-  const selectedCount = state.selectedCountries.size;
-  if (selectedCount > 0) {
-    showToast(`✓ Selected ${selectedCount} ${selectedCount === 1 ? 'country' : 'countries'} so far`, 'success');
-  }
-}
-
-function renderCountries() {
-  const grid = document.getElementById('countryGrid');
-  const all = [];
-  state.regions
-    .filter(r => state.selectedRegions.has(r.code))
-    .forEach(r => all.push(...r.countries));
-  // Dedupe by code
-  const seen = new Set();
-  const unique = all.filter(c => !seen.has(c.code) && seen.add(c.code));
-  grid.innerHTML = unique.map(c => `
-    <label class="country-item">
-      <input type="checkbox" data-code="${c.code}" ${state.selectedCountries.has(c.code) ? 'checked' : ''} onchange="toggleCountry('${c.code}', this.checked)">
-      <span class="name">${c.name}</span>
-      <span class="dial">${c.dial_code}</span>
-    </label>
-  `).join('');
-  updateCountryCount();
-}
-
-function toggleCountry(code, checked) {
-  if (checked) state.selectedCountries.add(code);
-  else state.selectedCountries.delete(code);
-  updateCountryCount();
-}
-
-function selectAllCountries(checked) {
-  document.querySelectorAll('#countryGrid input[type=checkbox]').forEach(cb => {
-    cb.checked = checked;
-    const code = cb.dataset.code;
-    if (checked) state.selectedCountries.add(code);
-    else state.selectedCountries.delete(code);
-  });
-  updateCountryCount();
-}
-
-function updateCountryCount() {
-  document.getElementById('countryCount').textContent =
-    `${state.selectedCountries.size} countries selected`;
-}
-
-function renderCategories() {
-  const grid = document.getElementById('categoryGrid');
-  grid.innerHTML = state.categories.map(c => `
-    <div class="category-card glass" data-key="${c.key}" onclick="toggleCategory('${c.key}')">
+function renderFieldChips() {
+  const grid = document.getElementById('fieldChips');
+  if (!grid) return;
+  grid.innerHTML = state.fields.map(f => `
+    <div class="category-card glass" data-key="${f.key}" onclick="toggleField('${f.key}')">
       <div class="check">✓</div>
-      <div class="icon">${c.icon}</div>
-      <div class="label">${c.label}</div>
+      <div class="icon">${f.icon}</div>
+      <div class="label">${f.label_en}</div>
+      <div style="font-size:11px; color:#94a3b8; margin-top:2px;">${f.label_ar}</div>
     </div>
   `).join('');
+  updateFieldCount();
 }
 
-function toggleCategory(key) {
-  if (state.selectedCategories.has(key)) state.selectedCategories.delete(key);
-  else state.selectedCategories.add(key);
-  document.querySelectorAll('.category-card').forEach(c => {
-    c.classList.toggle('selected', state.selectedCategories.has(c.dataset.key));
+function toggleField(key) {
+  if (state.selectedFields.has(key)) state.selectedFields.delete(key);
+  else state.selectedFields.add(key);
+  document.querySelectorAll('#fieldChips .category-card').forEach(c => {
+    c.classList.toggle('selected', state.selectedFields.has(c.dataset.key));
   });
+  updateFieldCount();
 }
 
-function renderSummary() {
-  const countries = [...state.selectedCountries];
-  const cats = [...state.selectedCategories];
-  const countriesText = countries.length > 10
-    ? `${countries.length} countries`
-    : countries.join(', ');
-  const catsText = cats.map(k => state.categories.find(c => c.key === k).label).join(', ');
-  document.getElementById('searchSummary').innerHTML = `
-    <div style="font-size:13px; line-height:2; color:#cbd5e1;">
-      <div>🌍 <b>Selected countries:</b> ${countriesText}</div>
-      <div>💼 <b>Selected roles:</b> ${catsText}</div>
-      <div>📱 <b>Alerts sent to:</b> ${state.user ? '@' + (state.user.username || 'you') : 'admin chat'}</div>
-    </div>
-  `;
+function updateFieldCount() {
+  const el = document.getElementById('fieldCount');
+  if (!el) return;
+  const n = state.selectedFields.size;
+  el.textContent = n === 0
+    ? 'All fields will be scanned'
+    : `${n} field${n === 1 ? '' : 's'} selected: ${[...state.selectedFields].map(k => {
+        const f = state.fields.find(x => x.key === k);
+        return f ? f.icon + ' ' + f.label_en : k;
+      }).join(', ')}`;
+}
+
+async function populateFieldSelect() {
+  // Populate the profile Field-of-interest <select> from /api/fields.
+  const sel = document.getElementById('profileField');
+  if (!sel || sel.options.length > 1) return;
+  let fields = state.fields;
+  if (!fields || !fields.length) {
+    try {
+      const r = await fetch('/api/fields');
+      const d = await r.json();
+      fields = d.fields || [];
+      state.fields = fields;
+    } catch (e) { return; }
+  }
+  for (const f of fields) {
+    const opt = document.createElement('option');
+    opt.value = f.key;
+    opt.textContent = `${f.icon} ${f.label_en} — ${f.label_ar}`;
+    sel.appendChild(opt);
+  }
 }
 
 // ============================================================
-// Search
+// Search — freelance scan (2026-11)
 // ============================================================
 let _scanPollTimer = null;
 let _scanStartedAt = null;
@@ -3122,25 +2939,23 @@ async function startSearch() {
     showLogin();
     return;
   }
-  const countries = [...state.selectedCountries].join(',');
-  const cats = [...state.selectedCategories].join(',');
+  const fields = [...state.selectedFields].join(',');
   document.getElementById('scanBanner').classList.add('show');
   document.getElementById('scanBanner').innerHTML = `
     <div class="scan-spinner"></div>
     <div>
-      <div style="font-weight:600; color:#22d3ee;">Scan running… <span id="scanProgress" style="font-weight:400; color:#94a3b8;">starting up…</span></div>
-      <div style="font-size:12px; color:#94a3b8;">Crawling 20-30 job portals per country. Watch your Telegram — alerts arrive in real-time as jobs are found.</div>
+      <div style="font-weight:600; color:#22d3ee;">Freelance scan running… <span id="scanProgress" style="font-weight:400; color:#94a3b8;">starting up…</span></div>
+      <div style="font-size:12px; color:#94a3b8;">Crawling Freelancer.com · مستقل · RemoteOK · Remotive · WeWorkRemotely · LinkedIn · web search. Watch your Telegram — matching gigs arrive in real-time.</div>
     </div>
   `;
-  showToast('⚡ Scan started — watch your Telegram!', 'info');
+  showToast('⚡ Freelance scan started — watch your Telegram!', 'info');
   try {
-    const r = await fetch(`/api/scan/now?country=${countries}&category=${cats}`, { method: 'POST' });
+    const r = await fetch(`/api/scan/now?fields=${fields}`, { method: 'POST' });
     const d = await r.json();
     console.log('Scan started:', d);
     // Poll scan status + reload jobs every 5 seconds while the scan is running.
-    // The scan can take 2-5 minutes per (country, category) because it queries
-    // 20-30 portals in sequence — we MUST keep polling until the scan actually
-    // reports running=false, not give up after a fixed 25s window.
+    // The freelance scan is FAST (RSS/JSON APIs, ~30-90s) but we still poll
+    // until running=false rather than guessing a fixed window.
     _scanStartedAt = Date.now();
     if (_scanPollTimer) clearInterval(_scanPollTimer);
     _scanPollTimer = setInterval(async () => {
@@ -3152,24 +2967,23 @@ async function startSearch() {
         const count = sd.new_jobs_since_start || 0;
         if (prog) {
           if (sd.running) {
-            prog.textContent = `${count} new job${count === 1 ? '' : 's'} found · ${elapsedSec}s elapsed`;
+            prog.textContent = `${count} new gig${count === 1 ? '' : 's'} found · ${elapsedSec}s elapsed`;
           } else {
-            prog.textContent = `${count} new job${count === 1 ? '' : 's'} found · scan finished`;
+            prog.textContent = `${count} new gig${count === 1 ? '' : 's'} found · scan finished`;
           }
         }
         // Reload jobs list to show newly-discovered ones
         await loadJobs();
         // Stop polling once the scan has finished. We give a 5s grace period
         // after running flips to false so the final loadJobs() can pick up
-        // any stragglers. NO 25s artificial cap — the scan takes as long as
-        // it takes.
+        // any stragglers.
         if (!sd.running && (Date.now() - _scanStartedAt) > 5000) {
           if (_scanPollTimer) { clearInterval(_scanPollTimer); _scanPollTimer = null; }
           document.getElementById('scanBanner').classList.remove('show');
           if (count > 0) {
-            showToast(`✅ Scan complete — ${count} new job${count === 1 ? '' : 's'} found! Check your Telegram for alerts.`);
+            showToast(`✅ Scan complete — ${count} new freelance gig${count === 1 ? '' : 's'} found! Check your Telegram for alerts.`);
           } else {
-            showToast(`Scan finished — no new jobs found in this run. Try different countries/roles or run again later.`);
+            showToast(`Scan finished — no new gigs in this run (all were already known). Try again later or widen your fields.`);
           }
         }
       } catch (e) { /* ignore poll errors */ }
@@ -3191,16 +3005,16 @@ async function loadJobs() {
     const el = document.getElementById('jobsTable');
     if (jobs.length === 0) {
       el.innerHTML = `<div class="empty">
-        <p>No jobs found yet.</p>
-        <p style="font-size:13px; margin-top:8px;">Use the wizard above to start a search.</p>
+        <p>No freelance gigs found yet.</p>
+        <p style="font-size:13px; margin-top:8px;">Click <b>🔎 Scan Freelance Jobs Now</b> above to search Freelancer.com, مستقل, RemoteOK, Remotive and more.</p>
       </div>`;
       return;
     }
     el.innerHTML = `
       <table>
         <thead><tr>
-          <th>Country</th><th>Role</th><th>Summary</th><th>Phone</th>
-          <th>Source</th><th>Status</th><th></th>
+          <th>Source</th><th>Field</th><th>Gig</th><th>Budget</th>
+          <th>Status</th><th></th>
         </tr></thead>
         <tbody>
         ${jobs.map(j => jobRow(j)).join('')}
@@ -3213,18 +3027,23 @@ async function loadJobs() {
 function jobRow(j) {
   const flag = countryFlag(j.country_code);
   const cat = categoryLabel(j.category);
+  let skillsTxt = '';
+  try {
+    const arr = JSON.parse(j.skills || '[]');
+    skillsTxt = arr.slice(0, 6).join(', ');
+  } catch (e) { skillsTxt = (j.skills || '').slice(0, 80); }
   return `
     <tr>
-      <td><div style="font-size:18px">${flag}</div>
-          <div style="font-size:11px;color:#64748b">${j.country_name||''}</div></td>
+      <td><div style="font-size:16px">${flag}</div>
+          <div style="font-size:11px;color:#64748b">${j.portal_name || ''}</div>
+          <div class="meta">${(j.discovered_at||'').slice(0,10)}</div></td>
       <td>${cat}</td>
-      <td><div class="summary">${j.ad_summary_en && j.ad_summary_en !== '(analysis failed)' ? j.ad_summary_en : j.title}</div>
-          <div class="meta">${j.company ? j.company + ' • ' : ''}<a href="${j.url}" target="_blank">original ↗</a></div>
-          ${j.screenshot_path ? `<div class="meta"><a href="/screenshot/${j.id}" target="_blank">📷 screenshot</a></div>` : ''}
-          ${j.rejects_foreigners ? `<div class="meta" style="color:#f87171">⚠️ rejects foreigners</div>` : ''}
+      <td><div class="summary"><b>${j.title || j.ad_summary_en || ''}</b></div>
+          ${j.ad_summary_en && j.ad_summary_en !== j.title && j.ad_summary_en !== '(analysis failed)' ? `<div class="meta">${j.ad_summary_en.slice(0,140)}</div>` : ''}
+          <div class="meta">${j.company ? j.company + ' • ' : ''}<a href="${j.url}" target="_blank">open gig ↗</a></div>
+          ${skillsTxt ? `<div class="meta">🛠 ${skillsTxt}</div>` : ''}
       </td>
-      <td>${j.phone_normalized ? `<div class="phone">${j.phone_normalized}</div>` : '<div class="no-phone">—</div>'}</td>
-      <td><div>${j.portal_name||''}</div><div class="meta">${(j.discovered_at||'').slice(0,10)}</div></td>
+      <td>${j.budget ? `<div class="phone">${j.budget}</div>` : '<div class="no-phone">—</div>'}</td>
       <td><select onchange="updateStatus(${j.id}, this.value)" class="status-pill status-${j.status}">
           <option value="new" ${j.status==='new'?'selected':''}>New</option>
           <option value="saved" ${j.status==='saved'?'selected':''}>Saved</option>
@@ -3264,6 +3083,24 @@ function countryFlag(code) {
 }
 
 function categoryLabel(key) {
+  // Freelance field labels (2026-11 freelancing mode)
+  const fl = {
+    design:'🎨 Design',
+    development:'💻 Development',
+    mobile:'📱 Mobile',
+    writing:'✍️ Writing',
+    translation:'🌐 Translation',
+    marketing:'📈 Marketing',
+    video:'🎬 Video',
+    data_entry:'⌨️ Data Entry',
+    ai_data:'🤖 AI & Data',
+    sales:'🤝 Sales & Support',
+    teaching:'🎓 Teaching',
+    admin_support:'🗂️ Virtual Assistant',
+    general:'💼 Freelance'
+  };
+  if (fl[key]) return fl[key];
+  // Legacy categories (old job-ads mode) — kept for historical rows
   const m = {
     courier:'🛵 Courier',
     construction:'🏗️ Construction',
@@ -3455,11 +3292,9 @@ async function adminScanNow() {
 }
 
 function exportCsv() {
-  const countries = [...state.selectedCountries].join(',');
-  const cats = [...state.selectedCategories].join(',');
+  const fields = [...state.selectedFields].join(',');
   const params = new URLSearchParams();
-  if (countries) params.set('country', countries);
-  if (cats) params.set('category', cats);
+  if (fields) params.set('category', fields);
   params.set('limit', '1000');
   window.location.href = '/api/jobs/export.csv?' + params.toString();
 }

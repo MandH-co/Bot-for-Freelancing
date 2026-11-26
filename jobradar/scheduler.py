@@ -15,7 +15,6 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from .config import settings, COUNTRIES, CATEGORIES
-from .scrapers import scrape_all
 from .pipeline import run_pipeline
 from .telegram_bot import poll_updates, send_text
 from .database import (
@@ -31,16 +30,26 @@ _poller_task = None
 
 
 async def run_scan_and_pipeline(countries=None, categories=None, user_id=None):
-    logger.info("Scheduled scan starting…")
+    """Scheduled scan — 2026-11 freelancing mode.
+
+    The app now serves freelance gigs to Egyptian users. Instead of the old
+    Playwright portal scan (slow, fragile, returned zero results), we scan
+    dedicated freelance platforms via RSS/JSON APIs and notify matching users
+    (field of interest + CV skills). `countries`/`categories` args are kept
+    for signature compatibility; `categories` now carries freelance field keys.
+    """
+    logger.info("Scheduled freelance scan starting…")
     try:
-        await scrape_all(countries=countries, categories=categories, user_id=user_id)
+        from .freelance import scan_freelance
+        fields = categories or None
+        await scan_freelance(fields=fields, user_id=user_id, notify=True)
     except Exception as e:
-        logger.error(f"Scrape failed: {e}")
+        logger.exception(f"Freelance scan failed: {e}")
     try:
         await run_pipeline()
     except Exception as e:
         logger.error(f"Pipeline failed: {e}")
-    logger.info("Scheduled scan complete.")
+    logger.info("Scheduled freelance scan complete.")
 
 
 async def run_scheduled_searches(frequency: str = "daily"):

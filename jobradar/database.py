@@ -256,6 +256,16 @@ MIGRATIONS = [
     "ALTER TABLE users ADD COLUMN experience_years INTEGER",
     "ALTER TABLE users ADD COLUMN website TEXT",
     "ALTER TABLE users ADD COLUMN linkedin TEXT",
+    # Freelancing mode (2026-11) — field of interest + CV per user
+    "ALTER TABLE users ADD COLUMN field_of_interest TEXT",
+    "ALTER TABLE users ADD COLUMN cv_path TEXT",
+    "ALTER TABLE users ADD COLUMN cv_text TEXT",
+    "ALTER TABLE users ADD COLUMN cv_skills TEXT",          # JSON list of detected skills
+    "ALTER TABLE users ADD COLUMN cv_updated_at TEXT",
+    # Freelancing mode (2026-11) — richer job rows
+    "ALTER TABLE jobs ADD COLUMN job_type TEXT DEFAULT 'job'",   # 'freelance' | 'job'
+    "ALTER TABLE jobs ADD COLUMN budget TEXT",                   # e.g. "$250-750 USD"
+    "ALTER TABLE jobs ADD COLUMN skills TEXT",                   # JSON list of platform tags
     # Telegram username (separate from website username). Idempotent —
     # existing rows get NULL, which we then backfill from `username` for
     # telegram-registered users (see init_db backfill below).
@@ -385,11 +395,13 @@ def upsert_job(job: Dict[str, Any]) -> bool:
             INSERT OR IGNORE INTO jobs
             (url, title, company, country_code, country_name, category, portal_name,
              phone_raw, phone_normalized, ad_summary, ad_summary_en, full_text,
-             screenshot_path, rejects_foreigners, has_phone, posted_at, discovered_at, status)
+             screenshot_path, rejects_foreigners, has_phone, posted_at, discovered_at, status,
+             job_type, budget, skills)
             VALUES
             (:url, :title, :company, :country_code, :country_name, :category, :portal_name,
              :phone_raw, :phone_normalized, :ad_summary, :ad_summary_en, :full_text,
-             :screenshot_path, :rejects_foreigners, :has_phone, :posted_at, :discovered_at, 'new')
+             :screenshot_path, :rejects_foreigners, :has_phone, :posted_at, :discovered_at, 'new',
+             :job_type, :budget, :skills)
             """,
             {
                 "url": job["url"],
@@ -409,6 +421,9 @@ def upsert_job(job: Dict[str, Any]) -> bool:
                 "has_phone": int(job.get("has_phone", False)),
                 "posted_at": job.get("posted_at", ""),
                 "discovered_at": datetime.utcnow().isoformat(),
+                "job_type": job.get("job_type", "freelance"),
+                "budget": job.get("budget", ""),
+                "skills": job.get("skills", ""),
             },
         )
         return cur.rowcount > 0
@@ -1519,6 +1534,66 @@ def set_resume_path(user_id: int, path: str):
             "UPDATE user_settings SET resume_path=? WHERE user_id=?",
             (path, user_id)
         )
+
+
+# ---------------------------------------------------------------------------
+# Freelancing mode (2026-11) — field of interest + CV helpers
+# ---------------------------------------------------------------------------
+
+def set_user_field(user_id: int, field_key: str) -> bool:
+    """Store the user's chosen freelance field of interest."""
+    with get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE users SET field_of_interest=? WHERE id=?",
+            (field_key, user_id),
+        )
+        return cur.rowcount > 0
+
+
+def set_user_cv(user_id: int, cv_path: str, cv_text: str, cv_skills: List[str]) -> bool:
+    """Store the user's CV file path, extracted text and detected skills."""
+    with get_conn() as conn:
+        cur = conn.execute(
+            """UPDATE users
+                 SET cv_path=?, cv_text=?, cv_skills=?, cv_updated_at=?
+               WHERE id=?""",
+            (cv_path, cv_text[:60000], json.dumps(cv_skills, ensure_ascii=False),
+             datetime.utcnow().isoformat(), user_id),
+        )
+        return cur.rowcount > 0
+
+
+def get_user_cv(user_id: int) -> Dict[str, Any]:
+    """Return the user's CV info: {path, text, skills[], updated_at}."""
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT cv_path, cv_text, cv_skills, cv_updated_at FROM users WHERE id=?",
+            (user_id,),
+        ).fetchone()
+        if not row:
+            return {"path": "", "text": "", "skills": [], "updated_at": ""}
+        skills = []
+        try:
+            skills = json.loads(row["cv_skills"] or "[]")
+        except Exception:
+            skills = []
+        return {
+            "path": row["cv_path"] or "",
+            "text": row["cv_text"] or "",
+            "skills": skills,
+            "updated_at": row["cv_updated_at"] or "",
+        }
+
+
+def list_users_by_field(field_key: str) -> List[Dict[str, Any]]:
+    """All registered users with a telegram chat who picked the given field."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT * FROM users
+                WHERE field_of_interest=? AND telegram_chat_id IS NOT NULL""",
+            (field_key,),
+        ).fetchall()
+        return [dict(r) for r in rows]
 
 
 # Scan log list helper ----------------------------------------------------

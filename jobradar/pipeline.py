@@ -1,10 +1,13 @@
 """
-Pipeline — multi-user edition.
-  - Real-time analyze + notify per-user when a job is discovered
-  - Batch fallback for stragglers
+Pipeline — multi-user edition (2026-11: freelancing mode for Egypt).
+
+  - notify_freelance_job(): push a freshly-scraped freelance gig to every
+    user whose FIELD OF INTEREST + CV SKILLS match it
+  - analyze_and_notify_single(): legacy path for old-style job ads
 """
 
 import asyncio
+import json
 import logging
 from typing import Dict, Any, Optional
 
@@ -14,7 +17,7 @@ from .database import (
 )
 from .llm import analyze_ad, normalize_phone
 from .telegram_bot import notify_job, send_text, build_caption
-from .config import COUNTRIES, settings
+from .config import COUNTRIES, FREELANCE_FIELDS, settings, field_label
 
 logger = logging.getLogger(__name__)
 
@@ -212,6 +215,129 @@ async def notify_pending_for_user(user_id: int, limit: int = 30) -> int:
             sent += 1
             await asyncio.sleep(1.0)
     return sent
+
+
+# ---------------------------------------------------------------------------
+# FREELANCING MODE (2026-11) — notify matching users about a freelance gig
+# ---------------------------------------------------------------------------
+
+def build_freelance_caption(job: dict, match_note: str = "") -> str:
+    """Telegram caption for a freelance gig — bilingual (users are Egyptian)."""
+    field_key = job.get("category", "") or "general"
+    f = FREELANCE_FIELDS.get(field_key)
+    icon = f.icon if f else "💼"
+    field_en = f.label_en if f else "Freelance"
+    field_ar = f.label_ar if f else "فريلانس"
+
+    title = job.get("title") or "(untitled gig)"
+    budget = job.get("budget") or ""
+    company = job.get("company") or ""
+    portal = job.get("portal_name") or ""
+    skills = ""
+    try:
+        raw = json.loads(job.get("skills") or "[]")
+        skills = ", ".join(str(s) for s in raw[:8])
+    except Exception:
+        skills = (job.get("skills") or "")[:120]
+    summary = job.get("ad_summary_en") or job.get("ad_summary") or ""
+    summary = summary.strip()[:220]
+
+    lines = [
+        f"🇪🇬 {icon} <b>فريلانس — Freelance Gig</b>",
+        f"<b>Field:</b> {field_ar} / {field_en}",
+        f"📌 <b>{title}</b>",
+    ]
+    if budget:
+        lines.append(f"💰 <b>Budget:</b> {budget}")
+    if company:
+        lines.append(f"🏢 {company}")
+    if skills:
+        lines.append(f"🛠 <b>Skills:</b> {skills}")
+    if summary:
+        lines.append(f"\n{summary}")
+    if match_note:
+        lines.append(f"🎯 {match_note}")
+    if portal:
+        lines.append(f"📡 Source: {portal}")
+    lines.append(f"🔗 <a href=\"{job.get('url','')}\">افتح المشروع — Open gig</a>")
+    return "\n".join(lines)
+
+
+async def notify_freelance_job(job: dict, trigger_user_id: Optional[int] = None) -> int:
+    """Push a freelance gig to every matching user's Telegram.
+
+    Matching (profile_analysis.user_job_match):
+      - user's field of interest == gig field        (+55)
+      - CV skills found in the gig                   (+ up to 25)
+      - profile skills/job_title overlap             (+ up to 20)
+    Users who haven't set a field or uploaded a CV get a neutral 50 → they
+    still receive gigs (better to over-notify than to go silent), and the
+    bot nudges them to complete setup.
+
+    Returns the number of users notified.
+    """
+    from .database import get_user_cv, get_job_by_url
+    from .profile_analysis import user_job_match, match_threshold
+
+    # Always work from the DB row (has the id and up-to-date fields)
+    db_job = get_job_by_url(job["url"]) if job.get("url") else None
+    if not db_job:
+        return 0
+
+    threshold = match_threshold()
+    users = list_users()
+    if trigger_user_id:
+        # Triggering user first, everyone else after
+        users.sort(key=lambda u: 0 if u["id"] == trigger_user_id else 1)
+
+    notified = 0
+    for u in users:
+        chat_id = u.get("telegram_chat_id")
+        if not chat_id:
+            continue
+        try:
+            cv_info = get_user_cv(u["id"])
+            score = user_job_match(u, db_job, cv_info=cv_info)
+        except Exception as e:
+            logger.debug(f"match error user={u.get('id')}: {e}")
+            continue
+        if score < threshold:
+            logger.debug(f"[freelance] skip user={u.get('id')} score={score} < {threshold}")
+            continue
+
+        display = _user_display_name(u)
+        field_ar = field_label(db_job.get("category", ""), "ar")
+        match_note = f"يلائم مجالك: <b>{field_ar}</b> · Match score {score}/100"
+        if not (u.get("field_of_interest") or cv_info.get("skills")):
+            match_note = ("💡 أكمل إعداد ملفك: اختر مجالك وارفع سيرتك الذاتية "
+                          "عن طريق البوت لأصفي المشاريع لك بدقة — "
+                          "send /start to set your field + CV")
+
+        try:
+            await send_text(chat_id, f"👋 Hi {display}, new freelance project for you:")
+        except Exception:
+            pass
+
+        caption = build_freelance_caption(db_job, match_note=match_note)
+        ok = await notify_job(db_job, chat_id_override=int(chat_id), caption_override=caption)
+        if ok:
+            mark_job_notified_for_user(u["id"], db_job["id"])
+            notified += 1
+        await asyncio.sleep(0.8)   # Telegram rate-limit safety
+
+    # Admin fallback chat (same as before) — only if no user matched
+    admin_chat = settings.TELEGRAM_CHAT_ID
+    if notified == 0 and admin_chat:
+        already = any(
+            u.get("telegram_chat_id") and str(u["telegram_chat_id"]) == str(admin_chat)
+            for u in users
+        )
+        if not already:
+            caption = build_freelance_caption(db_job)
+            if await notify_job(db_job, chat_id_override=int(admin_chat), caption_override=caption):
+                notified += 1
+
+    return notified
 
 
 async def run_pipeline():

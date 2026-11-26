@@ -34,7 +34,9 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from .config import settings, COUNTRIES, CATEGORIES, REGIONS, _project_root, countries_by_region, get_keyword, is_admin
+from .config import (settings, COUNTRIES, CATEGORIES, REGIONS, FREELANCE_FIELDS,
+                     HOME_COUNTRY_CODE, _project_root, countries_by_region, get_keyword,
+                     is_admin, field_label)
 from .database import (
     init_db, list_jobs, get_job, set_job_status, count_jobs,
     get_user_by_session, list_users,
@@ -62,6 +64,8 @@ from .database import (
     create_user_with_credentials,
     # Profile fields (2026-07)
     update_user_profile, set_profile_photo_path, get_user_by_id,
+    # Freelancing mode (2026-11)
+    set_user_field, set_user_cv, get_user_cv,
 )
 from .scheduler import start_scheduler, stop_scheduler, run_scan_and_pipeline, run_scheduled_searches
 from .telegram_bot import send_text, send_login_code_to_user, send_registration_code_to_user
@@ -864,48 +868,62 @@ async def api_categories():
     }
 
 
+@app.get("/api/fields")
+async def api_fields():
+    """Freelance fields of interest (2026-11 freelancing mode)."""
+    return {
+        "fields": [
+            {"key": k, "label_en": v.label_en, "label_ar": v.label_ar, "icon": v.icon}
+            for k, v in FREELANCE_FIELDS.items()
+        ]
+    }
+
+
 @app.post("/api/scan/now")
 async def api_scan_now(background_tasks: BackgroundTasks,
                        request: Request,
-                       country: Optional[str] = None,
-                       category: Optional[str] = None):
-    """Trigger an on-demand scan. Notifications go to the calling user (if logged in)
-    plus the admin chat."""
+                       fields: Optional[str] = None):
+    """Trigger an on-demand FREELANCE scan (2026-11).
+
+    The app now scans dedicated freelance platforms (Freelancer.com, Mostaql,
+    RemoteOK, Remotive, WeWorkRemotely, Bing SERP, LinkedIn) instead of
+    traditional job portals. `fields` optionally narrows the search queries
+    to specific freelance fields (comma-separated keys from /api/fields).
+    Notifications go to every matching user's Telegram.
+    """
     user = await get_current_user(request)
     user_id = user["id"] if user else None
 
-    countries = None
-    if country:
-        countries = [c.strip().upper() for c in country.split(",") if c.strip()]
-        countries = [c for c in countries if c in COUNTRIES] or None
-
-    categories = None
-    if category:
-        categories = [c.strip().lower() for c in category.split(",") if c.strip()]
-        categories = [c for c in categories if c in CATEGORIES] or None
+    field_keys = None
+    if fields:
+        field_keys = [f.strip().lower() for f in fields.split(",") if f.strip()]
+        field_keys = [f for f in field_keys if f in FREELANCE_FIELDS] or None
 
     if user:
         log_activity(user["id"], "scan_now",
-                     details={"countries": countries, "categories": categories})
+                     details={"fields": field_keys or "all", "mode": "freelance"})
 
     # Mark scan as running in the in-memory state (so /api/scan/status can report it)
-    _mark_scan_started(countries=countries, categories=categories, user=user)
+    _mark_scan_started(countries=[HOME_COUNTRY_CODE], categories=field_keys, user=user)
 
     # Wrap the scan so we mark it finished when done
     async def _scan_wrapper():
         try:
-            await run_scan_and_pipeline(countries, categories, user_id)
+            from .freelance import scan_freelance
+            summary = await scan_freelance(fields=field_keys, user_id=user_id, notify=True)
+            logger.info(f"Freelance scan complete: {summary}")
         except Exception as e:
             _mark_scan_finished(error=str(e))
-            raise
+            logger.exception("Freelance scan failed")
         else:
             _mark_scan_finished()
 
     background_tasks.add_task(_scan_wrapper)
     return {
         "status": "scan_started",
-        "countries": countries or "all",
-        "categories": categories or "all",
+        "mode": "freelance",
+        "fields": field_keys or "all",
+        "country": HOME_COUNTRY_CODE,
         "user": user.get("username") if user else None,
     }
 
@@ -1232,11 +1250,11 @@ async def api_upload_resume(request: Request, file: UploadFile = File(...)):
     if not user:
         raise HTTPException(401, "Not authenticated")
     # Validate file type
-    allowed = {".pdf", ".doc", ".docx"}
+    allowed = {".pdf", ".doc", ".docx", ".txt"}
     filename = file.filename or "resume.bin"
     ext = os.path.splitext(filename)[1].lower()
     if ext not in allowed:
-        raise HTTPException(400, f"Only PDF, DOC, DOCX allowed. Got: {ext or '(none)'}")
+        raise HTTPException(400, f"Only PDF, DOC, DOCX, TXT allowed. Got: {ext or '(none)'}")
     # Read content with size cap
     content = await file.read()
     if len(content) > settings.MAX_RESUME_SIZE_BYTES:
@@ -1247,9 +1265,31 @@ async def api_upload_resume(request: Request, file: UploadFile = File(...)):
     with open(target_path, "wb") as f:
         f.write(content)
     set_resume_path(user["id"], target_path)
+
+    # Freelancing mode (2026-11): parse + analyze the CV so the bot can match
+    # gigs to the user's skills. Auto-detects the field of interest if the
+    # user hasn't picked one yet.
+    from .profile_analysis import extract_cv_text, analyze_cv_text
+    cv_text, cv_kind = extract_cv_text(target_path)
+    analysis = analyze_cv_text(cv_text, field_hint=user.get("field_of_interest"))
+    skills = analysis.get("skills", [])
+    detected_field = analysis.get("suggested_field") or ""
+    if cv_text:
+        set_user_cv(user["id"], target_path, cv_text, skills)
+        if not user.get("field_of_interest") and detected_field and detected_field != "general":
+            set_user_field(user["id"], detected_field)
+
     log_activity(user["id"], "resume_upload", entity_type="settings",
-                 details={"filename": filename, "size_bytes": len(content)})
-    return {"ok": True, "filename": safe_name, "size_bytes": len(content)}
+                 details={"filename": filename, "size_bytes": len(content),
+                          "skills_found": len(skills), "field": detected_field})
+    return {
+        "ok": True,
+        "filename": safe_name,
+        "size_bytes": len(content),
+        "text_extracted": bool(cv_text),
+        "skills": skills[:15],
+        "suggested_field": detected_field,
+    }
 
 
 @app.get("/api/user/resume")
@@ -1278,12 +1318,18 @@ class ProfileUpdateRequest(BaseModel):
     experience_years: Optional[int] = None
     website: Optional[str] = None
     linkedin: Optional[str] = None
+    field_of_interest: Optional[str] = None
 
 
 def _serialize_profile(target: Optional[dict]) -> dict:
     """Serialize a user row into the profile JSON shape returned by the API."""
     if not target:
         return {}
+    cv_info = {}
+    try:
+        cv_info = get_user_cv(target["id"])
+    except Exception:
+        pass
     return {
         "user_id": target["id"],
         "username": target.get("username"),
@@ -1300,6 +1346,13 @@ def _serialize_profile(target: Optional[dict]) -> dict:
         "experience_years": target.get("experience_years"),
         "website": target.get("website") or "",
         "linkedin": target.get("linkedin") or "",
+        # Freelancing mode (2026-11)
+        "field_of_interest": target.get("field_of_interest") or "",
+        "field_label": field_label(target.get("field_of_interest") or "", "en")
+                        if target.get("field_of_interest") else "",
+        "cv_skills": cv_info.get("skills", []),
+        "cv_updated_at": cv_info.get("updated_at", ""),
+        "has_cv": bool(cv_info.get("path")),
         "member_since": target.get("created_at"),
         "last_login_at": target.get("last_login_at"),
     }
@@ -1338,6 +1391,16 @@ async def api_update_profile(req: ProfileUpdateRequest, request: Request):
             if v and not (v.startswith("http://") or v.startswith("https://")):
                 # Auto-prepend https://
                 data[url_field] = "https://" + v
+    # Freelance field of interest — validated against FREELANCE_FIELDS and
+    # stored in its own column (not the free-text profile kwargs)
+    field_key = data.pop("field_of_interest", None)
+    if field_key is not None:
+        field_key = (field_key or "").strip().lower()
+        if field_key and field_key not in FREELANCE_FIELDS:
+            raise HTTPException(400, f"Unknown field of interest: {field_key}")
+        set_user_field(user["id"], field_key)
+        log_activity(user["id"], "field_of_interest_update", entity_type="profile",
+                     details={"field": field_key})
     if "experience_years" in data and data["experience_years"] is not None:
         try:
             v = int(data["experience_years"])

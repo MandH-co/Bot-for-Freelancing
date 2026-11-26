@@ -15,6 +15,7 @@ Bot /start command:
 """
 
 import asyncio
+import json
 import logging
 from typing import Optional
 
@@ -72,7 +73,15 @@ async def send_photo(chat_id: int, photo_path: str, caption: str) -> bool:
 
 
 def build_caption(job: dict) -> str:
-    """Format the Telegram caption for a job."""
+    """Format the Telegram caption for a job.
+    Freelance gigs (job_type='freelance') get the dedicated freelance layout;
+    legacy job ads keep the original layout below."""
+    if (job.get("job_type") or "job") == "freelance":
+        try:
+            from .pipeline import build_freelance_caption
+            return build_freelance_caption(job)
+        except Exception:
+            pass  # fall through to the legacy caption
     flags = {
         "RS":"🇷🇸","BA":"🇧🇦","ME":"🇲🇪","MK":"🇲🇰","AL":"🇦🇱",
         "BG":"🇧🇬","RO":"🇷🇴","GR":"🇬🇷","HR":"🇭🇷","SI":"🇸🇮",
@@ -128,10 +137,12 @@ def build_caption(job: dict) -> str:
     return "\n".join(lines)
 
 
-async def notify_job(job: dict, chat_id_override: Optional[int] = None) -> bool:
+async def notify_job(job: dict, chat_id_override: Optional[int] = None,
+                     caption_override: Optional[str] = None) -> bool:
     """Send a single job alert. If chat_id_override is given, send to that chat;
-    otherwise send to the admin chat from settings."""
-    caption = build_caption(job)
+    otherwise send to the admin chat from settings.
+    caption_override lets the freelance pipeline send its own layout."""
+    caption = caption_override or build_caption(job)
     chat_id = chat_id_override or int(settings.TELEGRAM_CHAT_ID or 0)
     if not chat_id:
         logger.error("No chat_id to notify")
@@ -147,8 +158,255 @@ async def notify_job(job: dict, chat_id_override: Optional[int] = None) -> bool:
 # Bot webhook/polling for /start
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Bot conversation flow (2026-11 freelancing mode)
+#
+#   /start → welcome → (if no field) FIELD SELECTION inline keyboard
+#          → (if no CV) "upload your CV as a document"
+#          → done: "I'll send you freelance gigs matching your field+CV"
+#
+#   Callback buttons:  field:<key>  → save field of interest
+#                      cv_skip      → skip CV upload
+#   Documents:         PDF/DOCX/DOC/TXT → parse + analyze + store skills
+#   Commands: /field (re-pick field)  /cv (re-upload CV)  /jobs (scan now)
+#             /profile (show setup)   /help
+#
+# Conversation state is in-memory (per process). If the app restarts mid-
+# conversation the user simply sends /start again — acceptable for this app.
+# ---------------------------------------------------------------------------
+
+# tg_user_id → {"awaiting": "cv" | None}
+_bot_states: dict = {}
+
+
+def _field_keyboard():
+    """Inline keyboard with all freelance fields (one tap = pick field)."""
+    from .config import FREELANCE_FIELDS
+    rows = []
+    for key, f in FREELANCE_FIELDS.items():
+        rows.append([{"text": f"{f.icon} {f.label_ar} — {f.label_en}",
+                      "callback_data": f"field:{key}"}])
+    return {"inline_keyboard": rows}
+
+
+async def _send_field_keyboard(chat_id: int, intro_text: str):
+    url = TELEGRAM_API.format(token=settings.TELEGRAM_BOT_TOKEN, method="sendMessage")
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.post(url, data={
+                "chat_id": chat_id,
+                "text": intro_text[:4096],
+                "parse_mode": "HTML",
+                "reply_markup": json.dumps(_field_keyboard(), ensure_ascii=False),
+            })
+            resp.raise_for_status()
+        return True
+    except Exception as e:
+        logger.error(f"send field keyboard failed: {e}")
+        return False
+
+
+async def _answer_callback(callback_id: str, text: str = ""):
+    url = TELEGRAM_API.format(token=settings.TELEGRAM_BOT_TOKEN, method="answerCallbackQuery")
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            await client.post(url, data={"callback_query_id": callback_id,
+                                         "text": text[:190]})
+    except Exception:
+        pass
+
+
+async def _download_telegram_document(file_id: str) -> Optional[bytes]:
+    """Download a document the user sent to the bot (getFile API)."""
+    base = TELEGRAM_API.format(token=settings.TELEGRAM_BOT_TOKEN, method="getFile")
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            r = await client.post(base, data={"file_id": file_id})
+            r.raise_for_status()
+            file_path = r.json().get("result", {}).get("file_path")
+            if not file_path:
+                return None
+            dl = f"https://api.telegram.org/file/bot{settings.TELEGRAM_BOT_TOKEN}/{file_path}"
+            r2 = await client.get(dl)
+            r2.raise_for_status()
+            return r2.content
+    except Exception as e:
+        logger.error(f"document download failed: {e}")
+        return None
+
+
+def _cv_summary_text(first_name: str, field_key: str, skills: list, source: str) -> str:
+    from .config import FREELANCE_FIELDS, field_label
+    f = FREELANCE_FIELDS.get(field_key)
+    icon = f.icon if f else "💼"
+    skills_txt = ", ".join(skills[:10]) if skills else "—"
+    return (
+        f"✅ <b>تم تحليل سيرتك الذاتية بنجاح!</b>\n"
+        f"✅ <b>Your CV was analyzed successfully!</b>\n\n"
+        f"👤 {first_name or 'there'}\n"
+        f"{icon} <b>مجالك:</b> {field_label(field_key, 'ar')} / {field_label(field_key, 'en')}\n"
+        f"🛠 <b>مهارات مكتشفة:</b> {skills_txt}\n"
+        f"📄 {source}\n\n"
+        f"🎯 من الآن سأرسل لك مشاريع فريلانس مطابقة لمجالك ومهاراتك — "
+        f"I'll now send you freelance gigs matching your field and CV skills.\n"
+        f"ابعت <code>/jobs</code> في أي وقت للبحث فوراً — send /jobs anytime to search now."
+    )
+
+
+async def _process_cv_document(tg_user_id: int, chat_id: int,
+                               file_id: str, file_name: str, size_bytes: int) -> None:
+    """Receive a CV document from the user: download, parse, analyze, store."""
+    from .database import get_user_by_telegram_id, set_user_cv, set_user_field, get_user_cv
+    from .profile_analysis import extract_cv_text, analyze_cv_text
+
+    allowed_ext = (".pdf", ".docx", ".doc", ".txt")
+    ext = (file_name or "cv.pdf").lower().rsplit(".", 1)[-1]
+    ext = f".{ext}" if ext else ".pdf"
+    if ext not in allowed_ext:
+        await send_text(chat_id,
+            "⚠️ من فضلك ابعت السيرة الذاتية كملف <b>PDF أو DOCX أو TXT</b> (أبعتها كـ Document مش صورة).\n"
+            "Please send your CV as a <b>PDF, DOCX or TXT document</b> (not a photo).")
+        return
+    if size_bytes > settings.MAX_RESUME_SIZE_BYTES:
+        await send_text(chat_id, "⚠️ الملف كبير جداً — الحد الأقصى 5MB. File too large (max 5MB).")
+        return
+
+    data = await _download_telegram_document(file_id)
+    if not data:
+        await send_text(chat_id, "⚠️ حصلت مشكلة في استلام الملف، حاول تاني. Couldn't download the file, please try again.")
+        return
+
+    import os
+    os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
+    safe_name = f"tg_{tg_user_id}_cv{ext}"
+    path = os.path.join(settings.UPLOAD_DIR, safe_name)
+    with open(path, "wb") as f:
+        f.write(data)
+
+    text, kind = extract_cv_text(path)
+    if not text or len(text.strip()) < 40:
+        await send_text(chat_id,
+            "⚠️ معرفش أقرا محتوى الملف ده — لو PDF ممتاز تصوير قد يكون نص مش قابل للاستخراج، جرّب PDF نصي.\n"
+            "Couldn't extract text from this file — try a text-based PDF or DOCX.")
+        return
+
+    user = get_user_by_telegram_id(tg_user_id)
+    user_id = user["id"] if user else None
+    if not user_id:
+        await send_text(chat_id, "⚠️ لازم تبعت /start الأول. Please send /start first.")
+        return
+
+    analysis = analyze_cv_text(text, field_hint=user.get("field_of_interest"))
+    detected_field = analysis.get("suggested_field") or "general"
+    skills = analysis.get("skills") or []
+
+    set_user_cv(user_id, path, text, skills)
+    # Auto-set the field from the CV if the user hasn't picked one
+    newly_set_field = False
+    if not user.get("field_of_interest") and detected_field and detected_field != "general":
+        set_user_field(user_id, detected_field)
+        newly_set_field = True
+
+    final_field = user.get("field_of_interest") or detected_field
+    _bot_states[tg_user_id] = {"awaiting": None}
+    await send_text(chat_id, _cv_summary_text(
+        user.get("first_name"), final_field, skills,
+        source=f"📄 {file_name[:60]} ({kind}, {len(text):,} chars analyzed)"
+    ))
+    if newly_set_field:
+        await send_text(chat_id,
+            "🎯 <b>حددت مجالك تلقائياً من السيرة الذاتية.</b>\n"
+            "I detected your field automatically from your CV. تغييره في أي وقت: /field")
+
+
+async def _run_user_scan(tg_user_id: int, chat_id: int) -> None:
+    """Trigger an on-demand freelance scan and send results to this user."""
+    from .database import get_user_by_telegram_id
+    from .freelance import scan_freelance
+
+    user = get_user_by_telegram_id(tg_user_id)
+    if not user:
+        await send_text(chat_id, "⚠️ ابعت /start الأول لتسجيل حسابك. Send /start first to register.")
+        return
+
+    field_key = user.get("field_of_interest") or None
+    field_txt = field_key or "all fields"
+    await send_text(chat_id,
+        f"🔎 <b>جاري البحث عن مشاريع فريلانس جديدة</b> ({field_txt})…\n"
+        f"Searching multiple freelance platforms now — Freelancer.com, مستقل Mostaql, "
+        f"RemoteOK, Remotive, WeWorkRemotely + web search. النتائج هتوصلك هنا خلال دقيقة تقريباً ⏳")
+    try:
+        summary = await scan_freelance(fields=[field_key] if field_key else None,
+                                       user_id=user["id"], notify=True)
+        if summary.get("new"):
+            await send_text(chat_id,
+                f"✅ البحث خلص — لقيت <b>{summary['new']}</b> مشروع جديد "
+                f"(من {summary['sources_ok']} منصات). هتلاقيها فوق في الرسائل دي 👆")
+        elif summary.get("found"):
+            await send_text(chat_id,
+                f"ℹ️ البحث خلص — مفيش مشاريع <b>جديدة</b> دلوقتي "
+                f"(دورت على {summary['found']} مشروع وكلها كانت بتوصللك قبل كده). جرّب تاني بعد شوية أو ابعت /jobs.")
+        else:
+            await send_text(chat_id,
+                f"⚠️ البحث خلص من غير نتائج — المنصات مشغولة أو محجوبة مؤقتاً. جرّب تاني بعد 10 دقايق.")
+    except Exception as e:
+        logger.error(f"user scan failed: {e}")
+        await send_text(chat_id, "⚠️ حصل خطأ أثناء البحث — جرّب تاني بعد شوية. Search failed, please try again later.")
+
+
 async def handle_update(update: dict) -> Optional[dict]:
     """Process a single Telegram update (webhook or polling)."""
+    # ---- callback queries (inline keyboard taps) ----
+    cb = update.get("callback_query") or {}
+    if cb:
+        data = cb.get("data") or ""
+        cb_id = cb.get("id") or ""
+        frm = cb.get("from") or {}
+        tg_user_id = frm.get("id")
+        msg_chat = (cb.get("message") or {}).get("chat", {})
+        chat_id = msg_chat.get("id")
+        if not tg_user_id or not chat_id:
+            return None
+        username = frm.get("username") or ""
+        first_name = frm.get("first_name") or ""
+
+        if data.startswith("field:"):
+            # NOTE: only import set_user_field here — importing
+            # get_user_by_telegram_id inside the function would shadow the
+            # module-level import for the WHOLE function (UnboundLocalError).
+            from .database import set_user_field
+            key = data.split(":", 1)[1].strip()
+            from .config import FREELANCE_FIELDS
+            if key not in FREELANCE_FIELDS:
+                await _answer_callback(cb_id, "unknown field")
+                return None
+            user = get_user_by_telegram_id(tg_user_id)
+            if user:
+                set_user_field(user["id"], key)
+            await _answer_callback(cb_id, "تم اختيار المجال ✓")
+            f = FREELANCE_FIELDS[key]
+            await send_text(chat_id,
+                f"✅ <b>تم تسجيل مجالك: {f.icon} {f.label_ar} ({f.label_en})</b>\n\n"
+                f"📄 دلوقتي ابعت <b>سيرتك الذاتية</b> هنا كملف (PDF / DOCX) عشان أحللها "
+                f"وأعرف مهاراتك وأصفي المشاريع اللي تناسبك بالظبط.\n\n"
+                f"📄 <b>Now send me your CV</b> as a document (PDF / DOCX) so I can "
+                f"analyze your skills and send you matching freelance gigs.\n"
+                f"(مفيش سيرة ذاتية؟ ابعت /skip — No CV? send /skip)")
+            _bot_states[tg_user_id] = {"awaiting": "cv"}
+            return {"status": "field_set", "field": key}
+
+        if data == "cv_skip":
+            await _answer_callback(cb_id, "تم ✓")
+            _bot_states[tg_user_id] = {"awaiting": None}
+            await send_text(chat_id,
+                "👍 تمام — من غير سيرة ذاتية هبعتلك مشاريع من مجالك بس.\n"
+                "OK — without a CV I'll send you gigs from your field only.\n"
+                "لرفع سيرة ذاتية في أي وقت: ابعت ملف هنا أو ابعت /cv")
+            return {"status": "cv_skipped"}
+
+        return None
+
+    # ---- messages ----
     message = update.get("message") or {}
     text = (message.get("text") or "").strip()
     chat_id = message.get("chat", {}).get("id")
@@ -160,6 +418,19 @@ async def handle_update(update: dict) -> Optional[dict]:
     if not chat_id or not tg_user_id:
         return None
 
+    state = _bot_states.get(tg_user_id, {})
+
+    # ---- document (CV upload) ----
+    doc = message.get("document") or {}
+    if doc:
+        await _process_cv_document(
+            tg_user_id, chat_id,
+            file_id=doc.get("file_id", ""),
+            file_name=doc.get("file_name", "cv.pdf"),
+            size_bytes=int(doc.get("file_size") or 0),
+        )
+        return {"status": "cv_document"}
+
     if text.startswith("/start"):
         # Register the user IMMEDIATELY. They can now log in by username + code.
         existing = get_user_by_telegram_id(tg_user_id)
@@ -169,9 +440,6 @@ async def handle_update(update: dict) -> Optional[dict]:
         bot_username = settings.TELEGRAM_BOT_USERNAME or "our_bot"
 
         # Parse the start payload — format: /start login_<requested_username>
-        # If the user came from the deep-link on the website, we may be able to
-        # auto-send them a login code right now if their actual Telegram username
-        # doesn't match what they typed on the website.
         payload = ""
         if " " in text:
             payload = text.split(" ", 1)[1].strip()
@@ -179,7 +447,6 @@ async def handle_update(update: dict) -> Optional[dict]:
         auto_sent_code = False
         auto_sent_reg_code = False
         if payload.startswith("login_"):
-            # They came from the website "Send me a code" button (LOG IN flow).
             requested_username = payload[len("login_"):].lstrip("@").strip()
             if requested_username and requested_username.lower() != (username or "").lower():
                 await send_text(chat_id,
@@ -187,7 +454,6 @@ async def handle_update(update: dict) -> Optional[dict]:
                     f"but your actual Telegram username is <code>@{username or '(none)'}</code>.\n\n"
                     f"Going forward, please use your real Telegram username on the dashboard."
                 )
-            # Auto-send the login code right now — they've effectively completed /start.
             try:
                 result = await send_login_code_to_user(username or requested_username)
                 if result.get("ok"):
@@ -207,9 +473,6 @@ async def handle_update(update: dict) -> Optional[dict]:
                 logger.error(f"Auto-send code failed: {e}")
 
         elif payload.startswith("reg_"):
-            # They came from the website "Register with Telegram" button.
-            # Auto-send the REGISTRATION code right now so they don't have to
-            # go back to the website and click "Send me a code" again.
             requested_username = payload[len("reg_"):].lstrip("@").strip()
             if requested_username and requested_username.lower() != (username or "").lower():
                 await send_text(chat_id,
@@ -218,8 +481,6 @@ async def handle_update(update: dict) -> Optional[dict]:
                     f"No worries — I'll send the registration code to your real account now."
                 )
             try:
-                # Use the actual Telegram username (we know it's valid since
-                # they just messaged us). Fall back to what they typed.
                 effective_username = username or requested_username
                 result = await send_registration_code_to_user(effective_username)
                 if result.get("ok"):
@@ -250,7 +511,7 @@ async def handle_update(update: dict) -> Optional[dict]:
 
         if not username and not auto_sent_code and not auto_sent_reg_code:
             await send_text(chat_id,
-                f"👋 Welcome to JobRadar, {first_name or 'friend'}!\n\n"
+                f"👋 Welcome to Elyano Job Finder, {first_name or 'friend'}!\n\n"
                 f"⚠️ <b>Important:</b> Your Telegram account doesn't have a public username set, "
                 f"so you can't log in to the dashboard yet.\n\n"
                 f"To fix this:\n"
@@ -261,41 +522,118 @@ async def handle_update(update: dict) -> Optional[dict]:
             )
             return {"status": "no_username"}
 
-        if not auto_sent_code and not auto_sent_reg_code:
-            display_name = f"@{username}" if username else (first_name or "friend")
+        # ---- Freelance onboarding: check field of interest + CV ----
+        db_user = get_user_by_telegram_id(tg_user_id)
+        if not auto_sent_code and not auto_sent_reg_code and db_user:
+            from .database import get_user_cv as _gcv
+            field_key = db_user.get("field_of_interest")
+            cv = _gcv(db_user["id"])
+
+            if not field_key:
+                await _send_field_keyboard(chat_id,
+                    f"👋 <b>أهلاً {first_name or username}!</b> أنا بوت <b>Elyano Job Finder</b> — "
+                    f"بجيبلك أفضل مشاريع <b>الفريلانس</b> من عدة مواقع كل يوم 🇪🇬\n\n"
+                    f"<b>الخطوة 1 من 2:</b> اختار مجالك من القايمة: 👇\n\n"
+                    f"<i>(Step 1 of 2: pick your freelance field below — "
+                    f"I'll use it + your CV to filter gigs just for you)</i>")
+                _bot_states[tg_user_id] = {"awaiting": "field"}
+                return {"status": "awaiting_field"}
+            if not cv.get("skills"):
+                await send_text(chat_id,
+                    f"✅ مجالك متسجل: <b>{field_key}</b>\n\n"
+                    f"<b>الخطوة 2 من 2:</b> ابعت سيرتك الذاتية كملف (PDF / DOCX) عشان أحلل "
+                    f"مهاراتك وأرسل لك المشاريع المطابقة بس.\n\n"
+                    f"<i>(Step 2 of 2: send your CV as a document — or /skip)</i>")
+                _bot_states[tg_user_id] = {"awaiting": "cv"}
+                return {"status": "awaiting_cv"}
+
+            # Fully set up
+            skills = cv.get("skills") or []
+            skills_txt = ", ".join(skills[:8]) if skills else "—"
+            from .config import field_label
             await send_text(chat_id,
-                f"✅ <b>You're registered, {first_name or display_name}!</b>\n\n"
-                f"Your Telegram username <code>@{username}</code> is now connected to Elyano Job Finder.\n\n"
-                f"👉 Go to the dashboard to log in or create your account.\n"
-                f"🌐 Dashboard: {bot_link}\n\n"
-                f"I'll also send you job alerts here automatically once a scan finds matches."
-            )
+                f"✅ <b>أنت جاهز!</b> أهلاً {first_name or username} 👋\n\n"
+                f"{field_label(field_key, 'en')} 🎯 مجالك: {field_label(field_key, 'ar')}\n"
+                f"🛠 مهاراتك: {skills_txt}\n\n"
+                f"سأرسل لك مشاريع فريلانس جديدة من Freelancer.com و مستقل و RemoteOK "
+                f"و Remotive و WeWorkRemotely والمواقع الإلكترونية كل يوم — "
+                f"مطابقة لمجالك ومهاراتك.\n\n"
+                f"💡 أوامر سريعة: /jobs بحث فوري · /field تغيير المجال · /cv تحديث السيرة · /profile ملفك")
         return {"status": "registered", "existing_user": bool(existing),
                 "auto_sent_code": auto_sent_code, "auto_sent_reg_code": auto_sent_reg_code}
 
     elif text == "/help":
         await send_text(chat_id,
-            "<b>JobRadar Bot</b>\n\n"
+            "<b>Elyano Job Finder — فريلانس 🇪🇬</b>\n\n"
             "Commands:\n"
-            "/start — Register / refresh your account\n"
-            "/help — Show this help\n\n"
-            "<b>How to log in:</b>\n"
-            "1. Send me /start (you just did!)\n"
-            "2. Open the dashboard\n"
-            "3. Enter your Telegram username\n"
-            "4. I'll send you a 6-digit code here\n"
-            "5. Enter the code on the dashboard to sign in\n\n"
-            "Once logged in, you'll receive job alerts here automatically."
+            "/start — تسجيل / إعادة الإعداد (Register / setup)\n"
+            "/jobs — بحث فوري عن مشاريع جديدة (Search freelance gigs now)\n"
+            "/field — تغيير مجالك (Change your field of interest)\n"
+            "/cv — تحديث السيرة الذاتية (Upload/replace your CV)\n"
+            "/skip — تخطي رفع السيرة (Skip CV upload)\n"
+            "/profile — حالة ملفك (Your setup status)\n"
+            "/help — المساعدة\n\n"
+            "<b>How it works:</b>\n"
+            "1. Pick your freelance field\n"
+            "2. Send your CV as a document (PDF/DOCX)\n"
+            "3. I analyze both and send you matching freelance gigs "
+            "from Freelancer.com, مستقل, RemoteOK, Remotive, "
+            "WeWorkRemotely and web search."
         )
         return {"status": "help_sent"}
 
-    # Any other text: treat as a hint
+    elif text == "/field":
+        await _send_field_keyboard(chat_id, "🎯 اختار مجالك الجديد: / Pick your field:")
+        _bot_states[tg_user_id] = {"awaiting": "field"}
+        return {"status": "field_keyboard"}
+
+    elif text == "/cv":
+        _bot_states[tg_user_id] = {"awaiting": "cv"}
+        await send_text(chat_id,
+            "📄 ابعت سيرتك الذاتية كملف (PDF / DOCX / TXT).\n"
+            "Send your CV as a document now — or /skip to cancel.")
+        return {"status": "cv_requested"}
+
+    elif text == "/skip":
+        if state.get("awaiting") == "cv":
+            _bot_states[tg_user_id] = {"awaiting": None}
+            await send_text(chat_id,
+                "👍 تخطينا السيرة الذاتية — هبعتلك مشاريع من مجالك بس.\n"
+                "Skipped — I'll send gigs from your field only.")
+            return {"status": "cv_skipped"}
+        await send_text(chat_id, "ℹ️ مفيش حاجة أتخطاها دلوقتي. Nothing to skip right now.")
+        return {"status": "skip_noop"}
+
+    elif text == "/profile":
+        db_user = get_user_by_telegram_id(tg_user_id)
+        if not db_user:
+            await send_text(chat_id, "⚠️ ابعت /start الأول. Send /start first.")
+            return {"status": "profile_no_user"}
+        from .database import get_user_cv as _gcv
+        from .config import field_label
+        cv = _gcv(db_user["id"])
+        field_key = db_user.get("field_of_interest") or ""
+        skills = cv.get("skills") or []
+        await send_text(chat_id,
+            f"👤 <b>ملفك — Your profile</b>\n\n"
+            f"🎯 المجال: {field_label(field_key, 'ar') if field_key else '❌ مش متحدد (send /field)'}\n"
+            f"📄 السيرة الذاتية: {'✅ متحللة' if cv.get('skills') else '❌ مفيش (send /cv)'}\n"
+            f"🛠 المهارات المكتشفة: {', '.join(skills[:10]) if skills else '—'}\n\n"
+            f"🌐 Dashboard: {settings.WEBAPP_PUBLIC_URL or '(the dashboard URL)'}")
+        return {"status": "profile_sent"}
+
+    elif text == "/jobs":
+        await _run_user_scan(tg_user_id, chat_id)
+        return {"status": "scan_started"}
+
+    # Any other text: hint
     elif text:
         bot_link = settings.WEBAPP_PUBLIC_URL or "(the dashboard URL)"
         await send_text(chat_id,
-            f"👋 Hi {first_name or 'there'}! I'm the JobRadar bot.\n\n"
-            f"To get started, send me <code>/start</code> — that registers your account.\n"
-            f"Then visit the dashboard: {bot_link}"
+            f"👋 Hi {first_name or 'there'}! أنا بوت الفريلانس 🇪🇬\n\n"
+            f"ابعت /start لتحديد مجالك ورفع سيرتك الذاتية، و /jobs للبحث الفوري.\n"
+            f"To get started, send /start — then pick your freelance field and "
+            f"upload your CV. Dashboard: {bot_link}"
         )
         return {"status": "hint_sent"}
 
