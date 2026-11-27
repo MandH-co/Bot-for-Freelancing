@@ -27,6 +27,7 @@ from .database import (
     get_user_by_username, create_login_code,
     create_registration_code,
     get_bot_meta, set_bot_meta,
+    get_product, create_order,  # store orders (2026-11)
 )
 
 logger = logging.getLogger(__name__)
@@ -637,6 +638,56 @@ async def handle_update(update: dict) -> Optional[dict]:
                         )
             except Exception as e:
                 logger.error(f"Auto-send registration code failed: {e}")
+
+        elif payload.startswith("order_"):
+            # ---- Store order deep-link (2026-11) ----------------------------
+            # The public /store page deep-links "Order" buttons here:
+            #   https://t.me/<bot>?start=order_<product_id>
+            # The bot records the order and notifies every owner account so
+            # the team can follow up with the buyer directly in Telegram.
+            try:
+                pid = int(payload[len("order_"):].strip())
+            except ValueError:
+                pid = 0
+            product = get_product(pid) if pid > 0 else None
+            store_link = f"{settings.WEBAPP_PUBLIC_URL}/store".replace("//store", "/store") \
+                if settings.WEBAPP_PUBLIC_URL else "/store"
+            if not product or not product.get("is_active"):
+                await send_text(chat_id,
+                    "⚠️ <b>This product is no longer available.</b>\n\n"
+                    f"🛍 Browse the full store: {store_link}")
+                return {"status": "order_invalid_product"}
+
+            price_txt = f"{product['price']:g} {product['currency']}"
+            order_id = create_order(
+                product["id"], product["name"],
+                telegram_user_id=tg_user_id,
+                telegram_username=username,
+                first_name=first_name,
+                chat_id=chat_id,
+            )
+            desc = (product.get("description") or "").strip()
+            await send_text(chat_id,
+                f"🛍 <b>Order #{order_id} received!</b>\n\n"
+                f"<b>{product['name']}</b> — {price_txt}\n"
+                + (f"{desc[:500]}\n\n" if desc else "\n")
+                + f"✅ Our team will contact you here shortly to arrange "
+                  f"payment and delivery.\n"
+                  f"Thanks for your order, {first_name or username or 'friend'}! 💙")
+
+            # Notify every owner (main) account about the new order.
+            for oc in _owner_ids():
+                if oc == tg_user_id:
+                    continue  # don't notify the buyer about their own order
+                await send_text(oc,
+                    f"🛒 <b>New order #{order_id}</b>\n"
+                    f"📦 {product['name']} ({price_txt})\n"
+                    f"👤 {first_name or ''} @{username or 'no username'}"
+                    f" (TG id {tg_user_id})\n"
+                    f"💬 chat_id {chat_id}\n"
+                    f"↩️ Reply to the buyer directly or manage it in the admin portal: "
+                    f"{settings.WEBAPP_PUBLIC_URL or ''}/admin")
+            return {"status": "order_placed", "order_id": order_id, "product_id": pid}
 
         if not username and not auto_sent_code and not auto_sent_reg_code:
             await send_text(chat_id,

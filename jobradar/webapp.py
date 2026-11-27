@@ -28,7 +28,7 @@ import os
 import shutil
 from typing import Optional, List
 
-from fastapi import FastAPI, Request, BackgroundTasks, HTTPException, Response, Cookie, UploadFile, File, Depends
+from fastapi import FastAPI, Request, BackgroundTasks, HTTPException, Response, Cookie, UploadFile, File, Form, Depends
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -66,7 +66,15 @@ from .database import (
     update_user_profile, set_profile_photo_path, get_user_by_id,
     # Freelancing mode (2026-11)
     set_user_field, set_user_cv, get_user_cv,
+    # Admin portal + store + visit analytics (2026-11)
+    verify_admin_login, create_admin_session, get_admin_by_session,
+    delete_admin_session, seed_admin_accounts, cleanup_expired_sessions,
+    create_product, update_product, delete_product, get_product, list_products,
+    create_order, list_orders, update_order_status, store_stats,
+    visit_totals, visits_by_day, visits_by_country, top_pages,
+    online_visitors, recent_visits,
 )
+from .visits import start_visit_writer, stop_visit_writer, track_visit
 from .scheduler import start_scheduler, stop_scheduler, run_scan_and_pipeline, run_scheduled_searches
 from .telegram_bot import send_text, send_login_code_to_user, send_registration_code_to_user
 from .rate_limit import RateLimitMiddleware
@@ -85,6 +93,68 @@ app.mount("/static", StaticFiles(directory=_static_dir), name="static")
 
 # Phase 3: rate limit middleware
 app.add_middleware(RateLimitMiddleware)
+
+
+# ---------------------------------------------------------------------------
+# Visit tracking middleware (2026-11) — feeds the admin portal's analytics.
+# Records one row per GET page view (skips /api/, /static/, screenshots,
+# /health and /favicon). Geo is resolved best-effort in a background thread,
+# so page loads are never slowed down.
+# ---------------------------------------------------------------------------
+
+import uuid as _uuid
+from starlette.middleware.base import BaseHTTPMiddleware as _BHM
+
+_TRACKED_EXCLUDE_PREFIXES = (
+    "/api/", "/static/", "/screenshot/", "/health", "/favicon",
+)
+
+
+class VisitTrackingMiddleware(_BHM):
+    async def dispatch(self, request, call_next):
+        path = request.url.path
+        tracked = (request.method == "GET"
+                   and not path.startswith(_TRACKED_EXCLUDE_PREFIXES)
+                   and path != "/favicon.ico")
+        if not tracked:
+            return await call_next(request)
+
+        visitor_id = request.cookies.get("visitor_id") or _uuid.uuid4().hex
+        user = None
+        token = request.cookies.get("session")
+        if token:
+            try:
+                user = get_user_by_session(token)
+            except Exception:
+                user = None
+
+        response = await call_next(request)
+
+        if response.status_code == 200:
+            try:
+                fwd = request.headers.get("x-forwarded-for") or ""
+                ip = fwd.split(",")[0].strip() if fwd else (
+                    request.client.host if request.client else "")
+                track_visit(
+                    visitor_id=visitor_id,
+                    user_id=user["id"] if user else None,
+                    ip=ip,
+                    path=path,
+                    referrer=request.headers.get("referer", ""),
+                    user_agent=request.headers.get("user-agent", ""),
+                    cf_country=request.headers.get("cf-ipcountry", ""),
+                )
+            except Exception:
+                pass  # analytics must never break a page load
+
+        response.set_cookie(
+            "visitor_id", visitor_id,
+            max_age=60 * 60 * 24 * 365, httponly=True, samesite="lax",
+        )
+        return response
+
+
+app.add_middleware(VisitTrackingMiddleware)
 
 
 # ---------------------------------------------------------------------------
@@ -131,12 +201,16 @@ def _mark_scan_finished(error=None):
 @app.on_event("startup")
 async def _startup():
     init_db()
+    seed_admin_accounts()       # the two owner accounts (idempotent)
+    cleanup_expired_sessions()  # housekeeping on boot
+    start_visit_writer()
     start_scheduler()
 
 
 @app.on_event("shutdown")
 async def _shutdown():
     stop_scheduler()
+    stop_visit_writer()
 
 
 # ---------------------------------------------------------------------------
@@ -1554,7 +1628,22 @@ async def api_export_jobs_csv(request: Request,
 
 # ---------------------------------------------------------------------------
 # Phase 3: Admin endpoints
+# (legacy endpoints — accept EITHER an env-configured Telegram admin OR a
+#  logged-in portal admin from the seeded owner accounts)
 # ---------------------------------------------------------------------------
+
+async def is_any_admin(request: Request, user: Optional[dict]) -> bool:
+    """True if the caller is an env-config admin (Telegram username/email)
+    OR a logged-in portal admin (owner accounts that log in at /admin)."""
+    if user:
+        ident = user.get("email") or user.get("username") or ""
+        if is_admin(ident):
+            return True
+    try:
+        return await get_portal_admin(request) is not None
+    except NameError:
+        return False
+
 
 @app.get("/api/admin/stats")
 async def api_admin_stats(request: Request):
@@ -1579,25 +1668,28 @@ async def api_admin_users(request: Request):
 @app.get("/api/admin/scan-log")
 async def api_admin_scan_log(request: Request, limit: int = 20):
     user = await get_current_user(request)
-    if not user:
-        raise HTTPException(401, "Not authenticated")
-    if not is_admin(user.get("username") or ""):
-        raise HTTPException(403, "Admin only")
+    portal_admin = await get_portal_admin(request)
+    is_user_admin = bool(user and is_admin(user.get("username") or ""))
+    if not portal_admin and not is_user_admin:
+        raise HTTPException(403 if user else 401, "Admin only")
     return {"scans": list_scan_log(limit=min(limit, 100))}
 
 
 @app.post("/api/admin/scan-now")
 async def api_admin_scan_now(background_tasks: BackgroundTasks, request: Request):
     user = await get_current_user(request)
-    if not user:
-        raise HTTPException(401, "Not authenticated")
-    if not is_admin(user.get("username") or ""):
+    portal_admin = await get_portal_admin(request)
+    is_user_admin = bool(user and is_admin(user.get("username") or ""))
+    if not portal_admin and not is_user_admin:
         raise HTTPException(403, "Admin only")
-    log_activity(user["id"], "admin_scan_now")
-    _mark_scan_started(countries=None, categories=None, user=user)
+    if user:
+        log_activity(user["id"], "admin_scan_now")
+    _mark_scan_started(countries=None, categories=None,
+                       user=user or {"username": f"admin:{portal_admin['username']}"})
+    _scan_user_id = user["id"] if user else None
     async def _scan_wrapper():
         try:
-            await run_scan_and_pipeline(None, None, user["id"])
+            await run_scan_and_pipeline(None, None, _scan_user_id)
         except Exception as e:
             _mark_scan_finished(error=str(e))
             raise
@@ -1631,3 +1723,252 @@ async def api_test_email(request: Request):
     if not ok:
         raise HTTPException(500, "Failed to send email. Check server SMTP config.")
     return {"ok": True, "to": to}
+
+
+# ===========================================================================
+# ADMIN PORTAL (2026-11) — the two owner accounts (Hassan.Mamdouh /
+# Mustafa.Elyan). They log in at /admin with username + password (separate
+# from regular users and from the Telegram flow) and get:
+#   * who is currently using the website (live visitors, last 5 minutes)
+#   * how many times the website was visited (totals + per-day chart)
+#   * from which place the website is visited (per-country breakdown)
+#   * a store they manage: digital products with photo, price, description
+# ===========================================================================
+
+PRODUCT_PHOTO_DIR = os.path.join(BASE_DIR, "static", "product_photos")
+os.makedirs(PRODUCT_PHOTO_DIR, exist_ok=True)
+MAX_PRODUCT_PHOTO_BYTES = 5 * 1024 * 1024  # 5 MB
+ALLOWED_PHOTO_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+CURRENCY_CHOICES = {"USD", "EUR", "EGP", "GBP"}
+
+
+class AdminLoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+async def get_portal_admin(request: Request) -> Optional[dict]:
+    """The logged-in owner account (admin_users table), or None."""
+    token = request.cookies.get("admin_session")
+    if not token:
+        return None
+    return get_admin_by_session(token)
+
+
+async def require_portal_admin(request: Request) -> dict:
+    admin = await get_portal_admin(request)
+    if not admin:
+        raise HTTPException(401, "Admin authentication required")
+    return admin
+
+
+# ----- pages --------------------------------------------------------------
+
+@app.get("/admin", response_class=HTMLResponse)
+async def admin_portal_page(request: Request):
+    """Owner portal: login card when signed out, dashboard when signed in."""
+    return templates.TemplateResponse("admin.html", {"request": request})
+
+
+@app.get("/store", response_class=HTMLResponse)
+async def store_page(request: Request):
+    """Public storefront — anyone can browse the digital products."""
+    return templates.TemplateResponse("store.html", {
+        "request": request,
+        "telegram_bot_username": settings.TELEGRAM_BOT_USERNAME,
+    })
+
+
+# ----- auth ---------------------------------------------------------------
+
+@app.post("/api/admin-portal/login")
+async def api_admin_portal_login(req: AdminLoginRequest, response: Response):
+    admin = verify_admin_login(req.username, req.password)
+    if not admin:
+        raise HTTPException(401, "Invalid admin username or password")
+    token = create_admin_session(admin["id"], hours=12)
+    response.set_cookie(
+        "admin_session", token, httponly=True,
+        max_age=60 * 60 * 12, samesite="lax",
+    )
+    return {"ok": True,
+            "admin": {"username": admin["username"],
+                      "display_name": admin.get("display_name") or admin["username"]}}
+
+
+@app.post("/api/admin-portal/logout")
+async def api_admin_portal_logout(request: Request, response: Response):
+    token = request.cookies.get("admin_session")
+    if token:
+        delete_admin_session(token)
+    response.delete_cookie("admin_session")
+    return {"ok": True}
+
+
+@app.get("/api/admin-portal/me")
+async def api_admin_portal_me(request: Request):
+    admin = await require_portal_admin(request)
+    return {"username": admin["username"],
+            "display_name": admin.get("display_name") or admin["username"]}
+
+
+# ----- analytics ------------------------------------------------------------
+
+@app.get("/api/admin-portal/analytics")
+async def api_admin_portal_analytics(request: Request):
+    await require_portal_admin(request)
+    return {
+        "totals": visit_totals(),
+        "by_day": visits_by_day(14),
+        "by_country": visits_by_country(12),
+        "top_pages": top_pages(8),
+        "online": online_visitors(5),
+        "recent": recent_visits(50),
+        "store": store_stats(),
+    }
+
+
+@app.get("/api/admin-portal/users")
+async def api_admin_portal_users(request: Request):
+    await require_portal_admin(request)
+    return {"users": list_users(), "online": online_visitors(5)}
+
+
+# ----- store management -----------------------------------------------------
+
+async def _save_product_photo(photo: Optional[UploadFile]) -> str:
+    """Validate + persist an uploaded product photo. Returns the public URL."""
+    if photo is None or not photo.filename:
+        return ""
+    ctype = (photo.content_type or "").lower()
+    if not ctype.startswith("image/"):
+        raise HTTPException(400, "Product photo must be an image (png/jpg/webp/gif)")
+    data = await photo.read()
+    if not data:
+        return ""
+    if len(data) > MAX_PRODUCT_PHOTO_BYTES:
+        raise HTTPException(400, "Photo too large — max 5 MB")
+    ext = os.path.splitext(photo.filename)[1].lower()
+    if ext not in ALLOWED_PHOTO_EXT:
+        ext = ".jpg"
+    fname = f"product_{_uuid.uuid4().hex[:12]}{ext}"
+    with open(os.path.join(PRODUCT_PHOTO_DIR, fname), "wb") as f:
+        f.write(data)
+    return f"/static/product_photos/{fname}"
+
+
+def _delete_photo_file(photo_path: str):
+    """Remove a product photo from disk (best effort)."""
+    if not photo_path or not photo_path.startswith("/static/product_photos/"):
+        return
+    try:
+        os.remove(os.path.join(BASE_DIR, photo_path.lstrip("/")))
+    except Exception:
+        pass
+
+
+def _parse_bool(v) -> bool:
+    if isinstance(v, bool):
+        return v
+    return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+@app.get("/api/admin-portal/products")
+async def api_admin_list_products(request: Request):
+    await require_portal_admin(request)
+    return {"products": list_products(active_only=False),
+            "orders": list_orders(200), "store": store_stats()}
+
+
+@app.post("/api/admin-portal/products")
+async def api_admin_add_product(
+    request: Request,
+    name: str = Form(...),
+    price: float = Form(...),
+    description: str = Form(""),
+    currency: str = Form("USD"),
+    is_active: str = Form("1"),
+    photo: Optional[UploadFile] = File(None),
+):
+    await require_portal_admin(request)
+    if not name.strip():
+        raise HTTPException(400, "Product name is required")
+    if price < 0:
+        raise HTTPException(400, "Price cannot be negative")
+    currency = currency.upper() if currency.upper() in CURRENCY_CHOICES else "USD"
+    photo_path = await _save_product_photo(photo)
+    product = create_product(
+        name=name.strip(), description=description, price=price,
+        currency=currency, photo_path=photo_path,
+        is_active=_parse_bool(is_active),
+    )
+    return {"ok": True, "product": product}
+
+
+@app.put("/api/admin-portal/products/{product_id}")
+async def api_admin_update_product(
+    product_id: int,
+    request: Request,
+    name: str = Form(...),
+    price: float = Form(...),
+    description: str = Form(""),
+    currency: str = Form("USD"),
+    is_active: str = Form("1"),
+    photo: Optional[UploadFile] = File(None),
+):
+    await require_portal_admin(request)
+    existing = get_product(product_id)
+    if not existing:
+        raise HTTPException(404, "Product not found")
+    if not name.strip():
+        raise HTTPException(400, "Product name is required")
+    if price < 0:
+        raise HTTPException(400, "Price cannot be negative")
+    currency = currency.upper() if currency.upper() in CURRENCY_CHOICES else "USD"
+    fields = {
+        "name": name.strip(), "description": description, "price": price,
+        "currency": currency, "is_active": 1 if _parse_bool(is_active) else 0,
+    }
+    new_photo = await _save_product_photo(photo)
+    if new_photo:
+        fields["photo_path"] = new_photo
+        _delete_photo_file(existing.get("photo_path") or "")
+    product = update_product(product_id, **fields)
+    return {"ok": True, "product": product}
+
+
+@app.delete("/api/admin-portal/products/{product_id}")
+async def api_admin_delete_product(product_id: int, request: Request):
+    await require_portal_admin(request)
+    existing = get_product(product_id)
+    if not existing:
+        raise HTTPException(404, "Product not found")
+    delete_product(product_id)
+    _delete_photo_file(existing.get("photo_path") or "")
+    return {"ok": True}
+
+
+@app.get("/api/admin-portal/orders")
+async def api_admin_list_orders(request: Request):
+    await require_portal_admin(request)
+    return {"orders": list_orders(200)}
+
+
+@app.put("/api/admin-portal/orders/{order_id}/status")
+async def api_admin_order_status(order_id: int, request: Request):
+    await require_portal_admin(request)
+    body = await request.json()
+    status = (body or {}).get("status", "")
+    if not update_order_status(order_id, status):
+        raise HTTPException(400, "Invalid order or status")
+    return {"ok": True}
+
+
+# ===========================================================================
+# PUBLIC STORE API (2026-11)
+# ===========================================================================
+
+@app.get("/api/store/products")
+async def api_store_products():
+    return {"products": list_products(active_only=True),
+            "telegram_bot_username": settings.TELEGRAM_BOT_USERNAME}

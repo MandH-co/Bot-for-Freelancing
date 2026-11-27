@@ -1,0 +1,1000 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Freelancer_Bot — Owner Portal</title>
+<link rel="icon" href="/static/favicon.png" type="image/png">
+<script>
+  // Apply the saved theme BEFORE first paint (shared key with the dashboard).
+  try {
+    if (localStorage.getItem('jr_theme') === 'dark') {
+      document.documentElement.setAttribute('data-theme', 'dark');
+    }
+  } catch (e) { /* private mode */ }
+</script>
+<style>
+  :root {
+    --bg-deep: #f5f8fc;
+    --grad-a: #f5f8fc;
+    --grad-b: #eaf1f9;
+    --grad-c: #f0f5fb;
+    --glow-cyan: rgba(14, 143, 181, 0.10);
+    --glow-indigo: rgba(99, 102, 241, 0.10);
+    --text: #1e293b;
+    --text-soft: #334155;
+    --heading: #0f172a;
+    --muted: #5b6b80;
+    --dim: #8a97a8;
+    --accent: #0e8fb5;
+    --accent2: #6366f1;
+    --ok: #16a34a;
+    --warn: #d97706;
+    --danger: #dc2626;
+    --glass-bg: rgba(255, 255, 255, 0.80);
+    --glass-border: rgba(15, 23, 42, 0.10);
+    --border-rgb: 15, 23, 42;
+    --input-rgb: 148, 163, 184;
+    --thead-bg: rgba(245, 248, 252, 0.95);
+    --shadow-strength: 0.14;
+  }
+  [data-theme="dark"] {
+    --bg-deep: #0a1628;
+    --grad-a: #0a1628;
+    --grad-b: #0d1f3a;
+    --grad-c: #0b1530;
+    --glow-cyan: rgba(34, 211, 238, 0.18);
+    --glow-indigo: rgba(99, 102, 241, 0.20);
+    --text: #e6e6e6;
+    --text-soft: #cbd5e1;
+    --heading: #f1f5f9;
+    --muted: #94a3b8;
+    --dim: #64748b;
+    --accent: #22d3ee;
+    --accent2: #818cf8;
+    --ok: #4ade80;
+    --warn: #fbbf24;
+    --danger: #f87171;
+    --glass-bg: rgba(15, 30, 55, 0.55);
+    --glass-border: rgba(255, 255, 255, 0.08);
+    --border-rgb: 255, 255, 255;
+    --input-rgb: 0, 0, 0;
+    --thead-bg: rgba(15, 30, 55, 0.9);
+    --shadow-strength: 0.4;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    min-height: 100vh; margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", Roboto, Helvetica, Arial, sans-serif;
+    color: var(--text);
+    background-color: var(--bg-deep);
+    background-image:
+      radial-gradient(ellipse 900px 500px at 12% -5%, var(--glow-cyan), transparent 60%),
+      radial-gradient(ellipse 800px 700px at 95% 105%, var(--glow-indigo), transparent 60%),
+      linear-gradient(135deg, var(--grad-a) 0%, var(--grad-b) 45%, var(--grad-c) 100%);
+    background-attachment: fixed;
+    transition: background-color 0.25s ease, color 0.25s ease;
+  }
+  a { color: var(--accent); }
+
+  .glass {
+    background: var(--glass-bg);
+    backdrop-filter: blur(20px) saturate(150%);
+    -webkit-backdrop-filter: blur(20px) saturate(150%);
+    border: 1px solid var(--glass-border);
+    border-radius: 16px;
+    box-shadow: 0 8px 32px rgba(15, 23, 42, var(--shadow-strength)),
+                inset 0 1px 0 rgba(var(--border-rgb), 0.05);
+  }
+
+  /* ---------- Login ---------- */
+  .login-wrap { min-height: 92vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .login-card { width: 100%; max-width: 400px; padding: 34px 30px; }
+  .login-card img { width: 68px; height: 68px; border-radius: 15px; display: block; margin: 0 auto 14px; box-shadow: 0 6px 24px rgba(34,211,238,0.35); }
+  .login-card h2 {
+    text-align: center; margin: 0 0 6px; font-size: 24px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+  }
+  .login-card .sub { text-align: center; color: var(--muted); font-size: 13px; margin: 0 0 22px; }
+  .login-card label { display: block; font-size: 12.5px; color: var(--muted); margin: 12px 0 5px; font-weight: 600; }
+  .field-input {
+    width: 100%; padding: 11px 14px; border-radius: 10px; font-size: 14px;
+    background: rgba(var(--input-rgb), 0.10);
+    border: 1px solid rgba(var(--border-rgb), 0.15);
+    color: var(--text); font-family: inherit; outline: none;
+  }
+  .field-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(14,143,181,0.15); }
+  .btn {
+    padding: 11px 18px; border-radius: 10px; border: none; cursor: pointer;
+    font-size: 14px; font-weight: 600; font-family: inherit;
+  }
+  .btn.primary { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff; }
+  .btn.primary:hover { filter: brightness(1.08); }
+  .btn.primary:disabled { opacity: 0.6; cursor: wait; }
+  .btn.ghost { background: rgba(var(--border-rgb), 0.06); color: var(--text); border: 1px solid rgba(var(--border-rgb), 0.15); }
+  .btn.ghost:hover { background: rgba(var(--border-rgb), 0.1); }
+  .btn.danger { background: rgba(220, 38, 38, 0.12); color: var(--danger); border: 1px solid rgba(220,38,38,0.3); }
+  .btn.danger:hover { background: rgba(220, 38, 38, 0.2); }
+  .btn.small { padding: 7px 12px; font-size: 12.5px; border-radius: 8px; }
+  .login-error { color: var(--danger); font-size: 13px; text-align: center; margin-top: 14px; min-height: 18px; }
+
+  /* ---------- Portal layout ---------- */
+  #portalView { display: none; }
+  header {
+    padding: 16px 24px; display: flex; align-items: center; justify-content: space-between;
+    margin: 16px; flex-wrap: wrap; gap: 10px;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand img { width: 38px; height: 38px; border-radius: 9px; box-shadow: 0 4px 12px rgba(34,211,238,0.3); }
+  .brand h1 {
+    margin: 0; font-size: 21px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+  }
+  .brand .subtitle { color: var(--muted); font-size: 13px; margin-left: 8px; }
+  .header-right { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .admin-badge { padding: 7px 14px; border-radius: 999px; font-size: 13px; color: var(--muted); }
+  .admin-badge b { color: var(--accent); }
+
+  .tabs { display: flex; gap: 4px; padding: 6px; margin: 0 16px 16px; border-radius: 12px; overflow-x: auto; }
+  .tab {
+    padding: 9px 18px; border-radius: 9px; border: none; background: transparent;
+    color: var(--muted); font-size: 13.5px; font-weight: 600; cursor: pointer; font-family: inherit;
+    white-space: nowrap;
+  }
+  .tab:hover { background: rgba(var(--border-rgb), 0.04); color: var(--text); }
+  .tab.active { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff; }
+
+  .panel { display: none; margin: 0 16px 24px; padding: 20px 22px 26px; }
+  .panel.active { display: block; }
+  .panel h2 { margin: 0 0 16px; font-size: 19px; color: var(--heading); }
+  .panel h3 { margin: 22px 0 10px; font-size: 14.5px; color: var(--heading); }
+  .section-note { color: var(--muted); font-size: 12.5px; margin: -8px 0 14px; }
+
+  /* Stat cards */
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-bottom: 8px; }
+  .card { padding: 16px 16px 14px; border-radius: 12px; border: 1px solid rgba(var(--border-rgb), 0.07); }
+  .card .v { font-size: 26px; font-weight: 700; color: var(--accent); }
+  .card .l { color: var(--muted); font-size: 12px; margin-top: 3px; }
+
+  /* Chart */
+  .chart-wrap { padding: 14px 6px 4px; }
+  canvas#visitsChart { width: 100%; height: 220px; display: block; }
+
+  /* Tables */
+  .tbl-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th {
+    text-align: left; padding: 9px 10px; color: var(--muted); font-size: 11.5px;
+    text-transform: uppercase; letter-spacing: 0.4px; font-weight: 600;
+    border-bottom: 1px solid rgba(var(--border-rgb), 0.08);
+    background: var(--thead-bg); position: sticky; top: 0;
+  }
+  td { padding: 8px 10px; border-bottom: 1px solid rgba(var(--border-rgb), 0.05); color: var(--text-soft); vertical-align: middle; }
+  tr:hover td { background: rgba(var(--border-rgb), 0.03); }
+  td b { color: var(--text); }
+  .muted { color: var(--muted); }
+  .flag { font-size: 16px; }
+  .online-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); margin-right: 7px; box-shadow: 0 0 6px var(--ok); }
+  .status-badge { padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+  .status-new      { background: rgba(14,143,181,0.12); color: var(--accent); }
+  .status-contacted{ background: rgba(217,119,6,0.12); color: var(--warn); }
+  .status-done     { background: rgba(22,163,74,0.12); color: var(--ok); }
+  .status-cancelled{ background: rgba(220,38,38,0.12); color: var(--danger); }
+
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+  @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
+
+  /* Store */
+  .store-form { padding: 18px; border-radius: 12px; border: 1px solid rgba(var(--border-rgb), 0.08); margin-bottom: 22px; }
+  .store-form h3 { margin: 0 0 14px; }
+  .form-grid { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 12px; }
+  .form-grid .full { grid-column: 1 / -1; }
+  @media (max-width: 700px) { .form-grid { grid-template-columns: 1fr; } }
+  textarea.field-input { min-height: 80px; resize: vertical; }
+  .photo-preview {
+    display: flex; align-items: center; gap: 12px; margin-top: 10px;
+  }
+  .photo-preview img { width: 74px; height: 56px; object-fit: cover; border-radius: 8px; border: 1px solid rgba(var(--border-rgb), 0.15); }
+  .product-thumb { width: 58px; height: 44px; object-fit: cover; border-radius: 7px; border: 1px solid rgba(var(--border-rgb), 0.12); }
+  .thumb-ph { width: 58px; height: 44px; border-radius: 7px; display: flex; align-items: center; justify-content: center; font-size: 20px; background: rgba(var(--border-rgb), 0.06); }
+  .switch-label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-soft); }
+  .actions-cell { white-space: nowrap; }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%) translateY(80px);
+    padding: 12px 22px; border-radius: 12px; z-index: 100;
+    background: #16a34a; color: #fff; font-size: 14px; font-weight: 600;
+    opacity: 0; transition: all 0.3s ease; pointer-events: none;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.25);
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .toast.error { background: #dc2626; }
+
+  .theme-toggle {
+    position: fixed; right: 18px; bottom: 18px; z-index: 60;
+    width: 44px; height: 44px; border-radius: 50%;
+    border: 1px solid var(--glass-border);
+    background: var(--glass-bg);
+    font-size: 20px; cursor: pointer;
+    box-shadow: 0 4px 18px rgba(15, 23, 42, var(--shadow-strength));
+    transition: transform 0.15s ease;
+  }
+  .theme-toggle:hover { transform: scale(1.1); }
+
+  @media (max-width: 640px) {
+    header { margin: 10px; padding: 14px 16px; }
+    .tabs, .panel { margin-left: 10px; margin-right: 10px; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ============== LOGIN VIEW ============== -->
+<div class="login-wrap" id="loginView">
+  <div class="login-card glass">
+    <img src="/static/logo.jpg" alt="logo">
+    <h2>🛡️ Owner Portal</h2>
+    <p class="sub">Freelancer_Bot — analytics, users &amp; store management</p>
+
+    <label for="adminUsername">Admin username</label>
+    <input class="field-input" id="adminUsername" placeholder="e.g. Hassan.Mamdouh"
+           autocomplete="username" autocapitalize="none" spellcheck="false">
+
+    <label for="adminPassword">Password</label>
+    <input class="field-input" id="adminPassword" type="password"
+           placeholder="••••••••" autocomplete="current-password">
+
+    <div style="margin-top: 22px;">
+      <button class="btn primary" id="loginBtn" style="width: 100%;"
+              onclick="adminLogin()">Sign in →</button>
+    </div>
+    <div class="login-error" id="loginError"></div>
+  </div>
+</div>
+
+<!-- ============== PORTAL VIEW ============== -->
+<div id="portalView">
+
+  <header class="glass">
+    <div class="brand">
+      <img src="/static/logo.jpg" alt="logo">
+      <h1>Owner Portal<span class="subtitle">— Freelancer_Bot 🛡️</span></h1>
+    </div>
+    <div class="header-right">
+      <a class="btn ghost small" href="/" style="text-decoration:none;">🏠 Dashboard</a>
+      <span class="admin-badge glass" id="adminBadge">👋 <b>—</b></span>
+      <button class="btn ghost small" onclick="adminLogout()">Logout</button>
+    </div>
+  </header>
+
+  <div class="tabs glass">
+    <button class="tab active" data-tab="traffic" onclick="switchTab('traffic')">📈 Traffic</button>
+    <button class="tab" data-tab="users" onclick="switchTab('users')">👥 Users</button>
+    <button class="tab" data-tab="store" onclick="switchTab('store')">🛒 Store</button>
+    <button class="tab" data-tab="scans" onclick="switchTab('scans')">⚡ Scans</button>
+  </div>
+
+  <!-- ===== Traffic tab ===== -->
+  <div class="panel glass active" id="panel-traffic">
+    <h2>📈 Website Traffic</h2>
+    <p class="section-note">Live overview of who is using the website and from where. Online list auto-refreshes every 30 seconds.</p>
+
+    <div class="cards" id="trafficCards">Loading…</div>
+
+    <h3>Page views — last 14 days</h3>
+    <div class="chart-wrap glass" style="border-radius:12px;">
+      <canvas id="visitsChart"></canvas>
+    </div>
+
+    <div class="two-col" style="margin-top:22px;">
+      <div>
+        <h3 style="margin-top:0;">🌍 Visits by place</h3>
+        <div class="tbl-wrap">
+          <table id="countryTable">
+            <thead><tr><th></th><th>Place</th><th>Visits</th><th>Visitors</th></tr></thead>
+            <tbody><tr><td colspan="4" class="muted">Loading…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+      <div>
+        <h3 style="margin-top:0;">📄 Top pages</h3>
+        <div class="tbl-wrap">
+          <table id="pagesTable">
+            <thead><tr><th>Page</th><th>Views</th></tr></thead>
+            <tbody><tr><td colspan="2" class="muted">Loading…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <h3>🕐 Recent visits</h3>
+    <div class="tbl-wrap">
+      <table id="recentTable">
+        <thead><tr><th>When</th><th>Visitor</th><th>Place</th><th>Page</th></tr></thead>
+        <tbody><tr><td colspan="4" class="muted">Loading…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ===== Users tab ===== -->
+  <div class="panel glass" id="panel-users">
+    <h2>👥 Website Users</h2>
+    <p class="section-note">Who is on the site right now (last 5 minutes) and every registered user.</p>
+
+    <h3 style="margin-top:0;">🟢 Online now</h3>
+    <div class="tbl-wrap">
+      <table id="onlineTable">
+        <thead><tr><th>User</th><th>Place</th><th>Current page</th><th>Last seen</th></tr></thead>
+        <tbody><tr><td colspan="4" class="muted">Loading…</td></tr></tbody>
+      </table>
+    </div>
+
+    <h3>📇 Registered users (<span id="usersCount">…</span>)</h3>
+    <div class="tbl-wrap">
+      <table id="usersTable">
+        <thead><tr><th>Username</th><th>Name</th><th>Email</th><th>Telegram</th><th>Joined</th><th>Last login</th></tr></thead>
+        <tbody><tr><td colspan="6" class="muted">Loading…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ===== Store tab ===== -->
+  <div class="panel glass" id="panel-store">
+    <h2>🛒 Digital Products Store</h2>
+    <p class="section-note">Products appear instantly on the public <a href="/store" target="_blank">store page</a> — buyers order via the Telegram bot and the order lands here.</p>
+
+    <div class="cards" id="storeCards" style="margin-bottom:18px;"></div>
+
+    <div class="store-form" id="productFormCard">
+      <h3 id="formTitle">➕ Add a product</h3>
+      <input type="hidden" id="editProductId" value="">
+      <div class="form-grid">
+        <div>
+          <label class="switch-label" style="margin-bottom:5px;">Product name</label>
+          <input class="field-input" id="pName" placeholder="e.g. ChatGPT Plus — 1 month subscription">
+        </div>
+        <div>
+          <label class="switch-label" style="margin-bottom:5px;">Price</label>
+          <input class="field-input" id="pPrice" type="number" min="0" step="0.01" placeholder="0.00">
+        </div>
+        <div>
+          <label class="switch-label" style="margin-bottom:5px;">Currency</label>
+          <select class="field-input" id="pCurrency">
+            <option value="USD">USD $</option>
+            <option value="EUR">EUR €</option>
+            <option value="EGP">EGP £</option>
+            <option value="GBP">GBP £</option>
+          </select>
+        </div>
+        <div class="full">
+          <label class="switch-label" style="margin-bottom:5px;">Description</label>
+          <textarea class="field-input" id="pDesc" placeholder="What is the product, what does the buyer get, delivery time…"></textarea>
+        </div>
+        <div class="full">
+          <label class="switch-label" style="margin-bottom:5px;">Product photo</label>
+          <input class="field-input" id="pPhoto" type="file" accept="image/*">
+          <div class="photo-preview" id="photoPreview" style="display:none;">
+            <img id="previewImg" src="" alt="preview">
+            <span class="muted" style="font-size:12px;" id="previewName"></span>
+          </div>
+        </div>
+        <div class="full" style="display:flex; align-items:center; gap:16px; flex-wrap:wrap;">
+          <label class="switch-label"><input type="checkbox" id="pActive" checked> Visible in store</label>
+          <span style="flex:1;"></span>
+          <button class="btn ghost" id="cancelEditBtn" style="display:none;" onclick="resetForm()">Cancel</button>
+          <button class="btn primary" id="saveProductBtn" onclick="saveProduct()">💾 Save product</button>
+        </div>
+      </div>
+    </div>
+
+    <h3 style="margin-top:0;">📦 Products</h3>
+    <div class="tbl-wrap">
+      <table id="productsTable">
+        <thead><tr><th></th><th>Product</th><th>Price</th><th>Status</th><th>Added</th><th class="actions-cell">Actions</th></tr></thead>
+        <tbody><tr><td colspan="6" class="muted">Loading…</td></tr></tbody>
+      </table>
+    </div>
+
+    <h3>🧾 Orders</h3>
+    <div class="tbl-wrap">
+      <table id="ordersTable">
+        <thead><tr><th>#</th><th>Product</th><th>Buyer</th><th>Telegram</th><th>Placed</th><th>Status</th></tr></thead>
+        <tbody><tr><td colspan="6" class="muted">No orders yet — they arrive here when someone taps "Order" in the store.</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ===== Scans tab ===== -->
+  <div class="panel glass" id="panel-scans">
+    <h2>⚡ Freelance Scans</h2>
+    <p class="section-note">Trigger a full freelance scan across all platforms for all users' fields, and watch the history.</p>
+    <button class="btn primary" onclick="adminScanNow()">⚡ Trigger scan now</button>
+    <span class="muted" style="margin-left:12px; font-size:12.5px;">May take a few minutes.</span>
+
+    <h3>Scan history</h3>
+    <div class="tbl-wrap">
+      <table id="scansTable">
+        <thead><tr><th>Started</th><th>Finished</th><th>Found</th><th>New</th><th>Status</th></tr></thead>
+        <tbody><tr><td colspan="5" class="muted">Loading…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+
+<div class="toast" id="toast"></div>
+
+<button class="theme-toggle" id="themeToggle" onclick="toggleTheme()"
+        title="Toggle dark / light mode" aria-label="Toggle dark mode">🌙</button>
+
+<script>
+// ============================================================
+// Theme (shared with dashboard + store via localStorage 'jr_theme')
+// ============================================================
+// NOTE: declared with `var` BEFORE applyTheme — applyTheme runs at init
+// (below) and reads this; a `let` declared later would throw a TDZ
+// ReferenceError and abort the whole script.
+var lastChartData = null;
+
+function applyTheme(t) {
+  if (t === 'dark') {
+    document.documentElement.setAttribute('data-theme', 'dark');
+  } else {
+    document.documentElement.removeAttribute('data-theme');
+  }
+  const btn = document.getElementById('themeToggle');
+  if (btn) btn.textContent = (t === 'dark') ? '☀️' : '🌙';
+  if (typeof drawChart === 'function' && lastChartData) drawChart(lastChartData);
+}
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute('data-theme') || 'light';
+  const next = (cur === 'dark') ? 'light' : 'dark';
+  try { localStorage.setItem('jr_theme', next); } catch (e) {}
+  applyTheme(next);
+}
+(function initTheme() {
+  let t = 'light';
+  try { t = localStorage.getItem('jr_theme') || 'light'; } catch (e) {}
+  applyTheme(t);
+})();
+
+// ============================================================
+// Helpers
+// ============================================================
+function showToast(msg, isError) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'toast show' + (isError ? ' error' : '');
+  setTimeout(() => t.classList.remove('show'), 3800);
+}
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function flag(code) {
+  if (!code || code === '--') return '🌐';
+  try {
+    return String.fromCodePoint(...[...code.toUpperCase()].map(c => 127397 + c.charCodeAt(0)));
+  } catch (e) { return '🌐'; }
+}
+function fmtDT(iso) {
+  if (!iso) return '—';
+  return iso.slice(0, 16).replace('T', ' ');
+}
+function placeLabel(v) {
+  const name = v.country_name || 'Unknown';
+  return name === 'Local network' ? '🖥️ Local network' : esc(name) + (v.city ? ' · ' + esc(v.city) : '');
+}
+function visitorLabel(v) {
+  if (v.first_name || v.username) {
+    return '<b>' + esc(v.first_name || '') + '</b>' +
+           (v.username ? ' <span class="muted">@' + esc(v.username) + '</span>' : '');
+  }
+  if (v.email) return '<b>' + esc(v.email) + '</b>';
+  return '<span class="muted">👤 Anonymous visitor</span>';
+}
+
+// ============================================================
+// Auth
+// ============================================================
+async function adminLogin() {
+  const btn = document.getElementById('loginBtn');
+  const err = document.getElementById('loginError');
+  err.textContent = '';
+  btn.disabled = true; btn.textContent = 'Signing in…';
+  try {
+    const r = await fetch('/api/admin-portal/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: document.getElementById('adminUsername').value.trim(),
+        password: document.getElementById('adminPassword').value,
+      }),
+    });
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      err.textContent = d.detail || 'Invalid admin username or password';
+      btn.disabled = false; btn.textContent = 'Sign in →';
+      return;
+    }
+    const d = await r.json();
+    showToast('Welcome back, ' + (d.admin.display_name || d.admin.username) + '!');
+    enterPortal(d.admin);
+  } catch (e) {
+    err.textContent = 'Error: ' + e.message;
+    btn.disabled = false; btn.textContent = 'Sign in →';
+  }
+}
+
+async function adminLogout() {
+  await fetch('/api/admin-portal/logout', { method: 'POST' });
+  document.getElementById('portalView').style.display = 'none';
+  document.getElementById('loginView').style.display = 'flex';
+  document.getElementById('adminPassword').value = '';
+}
+
+async function checkSession() {
+  try {
+    const r = await fetch('/api/admin-portal/me');
+    if (r.ok) {
+      const d = await r.json();
+      enterPortal(d);
+      return;
+    }
+  } catch (e) { /* not logged in */ }
+  document.getElementById('loginView').style.display = 'flex';
+}
+
+function enterPortal(admin) {
+  document.getElementById('loginView').style.display = 'none';
+  document.getElementById('portalView').style.display = 'block';
+  document.getElementById('adminBadge').innerHTML = '👋 <b>' + esc(admin.display_name || admin.username) + '</b>';
+  switchTab('traffic');
+  loadTraffic();
+}
+
+// Wire Enter keys
+document.getElementById('adminPassword').addEventListener('keydown', e => { if (e.key === 'Enter') adminLogin(); });
+document.getElementById('adminUsername').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('adminPassword').focus(); });
+
+// ============================================================
+// Tabs
+// ============================================================
+let currentTab = 'traffic';
+function switchTab(tab) {
+  currentTab = tab;
+  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + tab));
+  if (tab === 'traffic') loadTraffic();
+  if (tab === 'users') loadUsers();
+  if (tab === 'store') loadStore();
+  if (tab === 'scans') loadScans();
+}
+
+// ============================================================
+// Traffic
+// ============================================================
+let onlineTimer = null;
+
+async function loadTraffic() {
+  try {
+    const r = await fetch('/api/admin-portal/analytics');
+    if (r.status === 401) { adminLogout(); return; }
+    const d = await r.json();
+    const t = d.totals || {};
+
+    document.getElementById('trafficCards').innerHTML = [
+      { v: t.total_visits ?? 0,      l: '👀 Total visits', c: 'var(--accent)' },
+      { v: t.unique_visitors ?? 0,   l: '🧑‍🤝‍🧑 Unique visitors', c: 'var(--accent2)' },
+      { v: t.visits_today ?? 0,      l: '📅 Visits today', c: 'var(--ok)' },
+      { v: t.visits_week ?? 0,       l: '🗓️ Last 7 days', c: 'var(--warn)' },
+      { v: (d.online || []).length,  l: '🟢 Online now', c: '#22c55e' },
+      { v: t.registered_users ?? 0,  l: '📇 Registered users', c: 'var(--accent)' },
+      { v: t.new_users_today ?? 0,   l: '✨ New users today', c: 'var(--accent2)' },
+    ].map(c => `
+      <div class="card glass">
+        <div class="v" style="color:${c.c};">${c.v}</div>
+        <div class="l">${c.l}</div>
+      </div>`).join('');
+
+    lastChartData = d.by_day || [];
+    drawChart(lastChartData);
+
+    // By place
+    const cRows = (d.by_country || []).map(c => `
+      <tr>
+        <td class="flag">${flag(c.country_code)}</td>
+        <td><b>${esc(c.country_name)}</b></td>
+        <td><b>${c.n}</b></td>
+        <td>${c.visitors}</td>
+      </tr>`).join('');
+    document.querySelector('#countryTable tbody').innerHTML =
+      cRows || '<tr><td colspan="4" class="muted">No visits recorded yet</td></tr>';
+
+    // Top pages
+    const pRows = (d.top_pages || []).map(p => `
+      <tr><td><b>${esc(p.path)}</b></td><td>${p.n}</td></tr>`).join('');
+    document.querySelector('#pagesTable tbody').innerHTML =
+      pRows || '<tr><td colspan="2" class="muted">No data</td></tr>';
+
+    // Recent visits
+    const rRows = (d.recent || []).map(v => `
+      <tr>
+        <td class="muted">${fmtDT(v.created_at)}</td>
+        <td>${visitorLabel(v)}</td>
+        <td>${placeLabel(v)}</td>
+        <td><b>${esc(v.path)}</b></td>
+      </tr>`).join('');
+    document.querySelector('#recentTable tbody').innerHTML =
+      rRows || '<tr><td colspan="4" class="muted">No visits recorded yet</td></tr>';
+
+    // Auto-refresh the online counter while the traffic tab is visible
+    clearInterval(onlineTimer);
+    onlineTimer = setInterval(async () => {
+      if (currentTab !== 'traffic') { clearInterval(onlineTimer); return; }
+      try {
+        const rr = await fetch('/api/admin-portal/analytics');
+        if (!rr.ok) return;
+        const dd = await rr.json();
+        const cards = document.getElementById('trafficCards');
+        if (cards && dd.totals) {
+          const t2 = dd.totals;
+          const html = cards.innerHTML;
+          // update only the online-now card (5th)
+          const tmp = document.createElement('div');
+          tmp.innerHTML = html;
+          const vals = tmp.querySelectorAll('.card .v');
+          if (vals[4]) vals[4].textContent = (dd.online || []).length;
+        }
+      } catch (e) {}
+    }, 30000);
+  } catch (e) {
+    showToast('Failed to load analytics', true);
+  }
+}
+
+// ---- Hand-rolled canvas bar chart (no external libs) ----
+function drawChart(data) {
+  const canvas = document.getElementById('visitsChart');
+  if (!canvas) return;
+  const dpr = window.devicePixelRatio || 1;
+  const W = canvas.clientWidth || canvas.parentElement.clientWidth || 600;
+  const H = 220;
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, W, H);
+
+  const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+  const barColor = dark ? '#22d3ee' : '#0e8fb5';
+  const gridColor = dark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.08)';
+  const labelColor = dark ? '#94a3b8' : '#5b6b80';
+  const valueColor = dark ? '#e6e6e6' : '#334155';
+
+  const pad = { top: 26, right: 10, bottom: 34, left: 34 };
+  const cw = W - pad.left - pad.right;
+  const ch = H - pad.top - pad.bottom;
+  const max = Math.max(1, ...data.map(d => d.n));
+
+  // grid lines (4)
+  ctx.strokeStyle = gridColor;
+  ctx.fillStyle = labelColor;
+  ctx.font = '10px sans-serif';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = pad.top + ch - (ch * i / 4);
+    ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(W - pad.right, y); ctx.stroke();
+    ctx.textAlign = 'right';
+    ctx.fillText(String(Math.round(max * i / 4)), pad.left - 5, y + 3);
+  }
+
+  const n = data.length || 1;
+  const slot = cw / n;
+  const barW = Math.min(30, slot * 0.55);
+
+  data.forEach((d, i) => {
+    const x = pad.left + slot * i + (slot - barW) / 2;
+    const h = ch * (d.n / max);
+    const y = pad.top + ch - h;
+    // bar
+    ctx.fillStyle = barColor;
+    if (h > 0) {
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath();
+      const r = Math.min(4, barW / 2, h);
+      ctx.moveTo(x, y + r);
+      ctx.arcTo(x, y, x + barW / 2, y, r);
+      ctx.arcTo(x + barW, y, x + barW, y + r, r);
+      ctx.lineTo(x + barW, pad.top + ch);
+      ctx.lineTo(x, pad.top + ch);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      // value on top
+      ctx.fillStyle = valueColor;
+      ctx.font = '10px sans-serif';
+      ctx.textAlign = 'center';
+      if (d.n > 0) ctx.fillText(String(d.n), x + barW / 2, y - 5);
+    }
+    // day label (dd)
+    ctx.fillStyle = labelColor;
+    ctx.font = '9.5px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(d.day.slice(5), x + barW / 2, H - pad.bottom + 14);
+  });
+}
+window.addEventListener('resize', () => { if (lastChartData) drawChart(lastChartData); });
+
+// ============================================================
+// Users
+// ============================================================
+async function loadUsers() {
+  try {
+    const r = await fetch('/api/admin-portal/users');
+    if (r.status === 401) { adminLogout(); return; }
+    const d = await r.json();
+
+    const oRows = (d.online || []).map(v => `
+      <tr>
+        <td><span class="online-dot"></span>${visitorLabel(v)}</td>
+        <td>${placeLabel(v)}</td>
+        <td><b>${esc(v.path)}</b></td>
+        <td class="muted">${esc(v.last_seen_ago || '')}</td>
+      </tr>`).join('');
+    document.querySelector('#onlineTable tbody').innerHTML =
+      oRows || '<tr><td colspan="4" class="muted">Nobody is on the site right now.</td></tr>';
+
+    const users = d.users || [];
+    document.getElementById('usersCount').textContent = users.length;
+    const uRows = users.map(u => `
+      <tr>
+        <td><b>${u.username ? '@' + esc(u.username) : '<span class="muted">—</span>'}</b></td>
+        <td>${esc(u.first_name || '')}</td>
+        <td class="muted">${esc(u.email || '')}</td>
+        <td class="muted">${u.telegram_user_id ? esc(String(u.telegram_user_id)) : '—'}</td>
+        <td class="muted">${(u.created_at || '').slice(0, 10)}</td>
+        <td class="muted">${(u.last_login_at || '').slice(0, 16).replace('T', ' ') || '—'}</td>
+      </tr>`).join('');
+    document.querySelector('#usersTable tbody').innerHTML =
+      uRows || '<tr><td colspan="6" class="muted">No registered users yet.</td></tr>';
+  } catch (e) {
+    showToast('Failed to load users', true);
+  }
+}
+
+// ============================================================
+// Store
+// ============================================================
+let storeData = { products: [], orders: [] };
+
+async function loadStore() {
+  try {
+    const r = await fetch('/api/admin-portal/products');
+    if (r.status === 401) { adminLogout(); return; }
+    storeData = await r.json();
+    renderStoreCards();
+    renderProducts();
+    renderOrders();
+  } catch (e) {
+    showToast('Failed to load store', true);
+  }
+}
+
+function renderStoreCards() {
+  const s = storeData.store || {};
+  document.getElementById('storeCards').innerHTML = [
+    { v: s.total_products ?? 0, l: '📦 Products', c: 'var(--accent)' },
+    { v: s.active_products ?? 0, l: '✅ Visible in store', c: 'var(--ok)' },
+    { v: s.total_orders ?? 0, l: '🧾 Total orders', c: 'var(--accent2)' },
+    { v: s.new_orders ?? 0, l: '🔔 New orders', c: 'var(--warn)' },
+  ].map(c => `
+    <div class="card glass">
+      <div class="v" style="color:${c.c};">${c.v}</div>
+      <div class="l">${c.l}</div>
+    </div>`).join('');
+}
+
+function renderProducts() {
+  const rows = (storeData.products || []).map(p => `
+    <tr>
+      <td>${p.photo_path
+            ? `<img class="product-thumb" src="${esc(p.photo_path)}" alt="">`
+            : '<div class="thumb-ph">📦</div>'}</td>
+      <td>
+        <b>${esc(p.name)}</b>
+        <div class="muted" style="font-size:11.5px; max-width:340px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(p.description || '')}</div>
+      </td>
+      <td><b>${p.price % 1 === 0 ? p.price.toFixed(0) : p.price.toFixed(2)} ${esc(p.currency)}</b></td>
+      <td>${p.is_active ? '<span class="status-badge status-done">Visible</span>' : '<span class="status-badge status-cancelled">Hidden</span>'}</td>
+      <td class="muted">${(p.created_at || '').slice(0, 10)}</td>
+      <td class="actions-cell">
+        <button class="btn ghost small" onclick='editProduct(${JSON.stringify(p.id)})'>✏️ Edit</button>
+        <button class="btn danger small" onclick='deleteProduct(${p.id}, ${JSON.stringify(p.name)})'>🗑 Delete</button>
+      </td>
+    </tr>`).join('');
+  document.querySelector('#productsTable tbody').innerHTML =
+    rows || '<tr><td colspan="6" class="muted">No products yet — add your first one above.</td></tr>';
+}
+
+function renderOrders() {
+  const statusOpts = ['new', 'contacted', 'done', 'cancelled'];
+  const rows = (storeData.orders || []).map(o => `
+    <tr>
+      <td><b>#${o.id}</b></td>
+      <td>${esc(o.product_name || '—')}</td>
+      <td>${esc(o.first_name || '')}</td>
+      <td class="muted">${o.telegram_username ? '@' + esc(o.telegram_username) : (o.telegram_user_id ? 'id ' + esc(String(o.telegram_user_id)) : '—')}</td>
+      <td class="muted">${fmtDT(o.created_at)}</td>
+      <td>
+        <select class="field-input" style="padding:5px 8px; font-size:12px; width:auto;"
+                onchange="setOrderStatus(${o.id}, this.value)">
+          ${statusOpts.map(s => `<option value="${s}" ${o.status === s ? 'selected' : ''}>${s}</option>`).join('')}
+        </select>
+      </td>
+    </tr>`).join('');
+  document.querySelector('#ordersTable tbody').innerHTML =
+    rows || '<tr><td colspan="6" class="muted">No orders yet — they arrive here when someone taps "Order" in the store.</td></tr>';
+}
+
+async function setOrderStatus(orderId, status) {
+  try {
+    const r = await fetch(`/api/admin-portal/orders/${orderId}/status`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    });
+    if (!r.ok) throw new Error('failed');
+    showToast(`Order #${orderId} → ${status}`);
+    const s = storeData.store || {};
+    await loadStore();
+  } catch (e) {
+    showToast('Failed to update order', true);
+  }
+}
+
+// ---- photo preview ----
+document.getElementById('pPhoto').addEventListener('change', e => {
+  const f = e.target.files && e.target.files[0];
+  const prev = document.getElementById('photoPreview');
+  if (!f) { prev.style.display = 'none'; return; }
+  const img = document.getElementById('previewImg');
+  img.src = URL.createObjectURL(f);
+  document.getElementById('previewName').textContent = f.name;
+  prev.style.display = 'flex';
+});
+
+async function saveProduct() {
+  const btn = document.getElementById('saveProductBtn');
+  const name = document.getElementById('pName').value.trim();
+  const priceRaw = document.getElementById('pPrice').value;
+  if (!name) { showToast('Product name is required', true); return; }
+  if (priceRaw === '' || isNaN(parseFloat(priceRaw))) { showToast('Set a valid price', true); return; }
+
+  const fd = new FormData();
+  fd.append('name', name);
+  fd.append('price', priceRaw);
+  fd.append('description', document.getElementById('pDesc').value);
+  fd.append('currency', document.getElementById('pCurrency').value);
+  fd.append('is_active', document.getElementById('pActive').checked ? '1' : '0');
+  const photo = document.getElementById('pPhoto').files[0];
+  if (photo) fd.append('photo', photo);
+
+  const editId = document.getElementById('editProductId').value;
+  btn.disabled = true;
+  try {
+    const r = await fetch(
+      editId ? `/api/admin-portal/products/${editId}` : '/api/admin-portal/products',
+      { method: editId ? 'PUT' : 'POST', body: fd });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast(d.detail || 'Save failed', true); return; }
+    showToast(editId ? 'Product updated ✓' : 'Product added ✓ — it is now live on the store');
+    resetForm();
+    loadStore();
+  } catch (e) {
+    showToast('Error: ' + e.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function editProduct(id) {
+  const p = (storeData.products || []).find(x => x.id === id);
+  if (!p) return;
+  document.getElementById('editProductId').value = p.id;
+  document.getElementById('formTitle').textContent = '✏️ Edit product #' + p.id;
+  document.getElementById('pName').value = p.name || '';
+  document.getElementById('pPrice').value = p.price ?? '';
+  document.getElementById('pDesc').value = p.description || '';
+  document.getElementById('pCurrency').value = p.currency || 'USD';
+  document.getElementById('pActive').checked = !!p.is_active;
+  document.getElementById('pPhoto').value = '';
+  const prev = document.getElementById('photoPreview');
+  if (p.photo_path) {
+    document.getElementById('previewImg').src = p.photo_path;
+    document.getElementById('previewName').textContent = '(current photo — pick a file to replace)';
+    prev.style.display = 'flex';
+  } else {
+    prev.style.display = 'none';
+  }
+  document.getElementById('cancelEditBtn').style.display = 'inline-block';
+  document.getElementById('productFormCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function resetForm() {
+  document.getElementById('editProductId').value = '';
+  document.getElementById('formTitle').textContent = '➕ Add a product';
+  document.getElementById('pName').value = '';
+  document.getElementById('pPrice').value = '';
+  document.getElementById('pDesc').value = '';
+  document.getElementById('pCurrency').value = 'USD';
+  document.getElementById('pActive').checked = true;
+  document.getElementById('pPhoto').value = '';
+  document.getElementById('photoPreview').style.display = 'none';
+  document.getElementById('cancelEditBtn').style.display = 'none';
+}
+
+async function deleteProduct(id, name) {
+  if (!confirm(`Delete "${name}"? This also removes it from the public store.`)) return;
+  try {
+    const r = await fetch(`/api/admin-portal/products/${id}`, { method: 'DELETE' });
+    if (!r.ok) { showToast('Delete failed', true); return; }
+    showToast('Product deleted');
+    if (document.getElementById('editProductId').value === String(id)) resetForm();
+    loadStore();
+  } catch (e) {
+    showToast('Error: ' + e.message, true);
+  }
+}
+
+// ============================================================
+// Scans
+// ============================================================
+async function loadScans() {
+  try {
+    const r = await fetch('/api/admin/scan-log?limit=15');
+    if (r.status === 401 || r.status === 403) {
+      document.querySelector('#scansTable tbody').innerHTML =
+        '<tr><td colspan="5" class="muted">Not available.</td></tr>';
+      return;
+    }
+    const d = await r.json();
+    const rows = (d.scans || []).map(s => `
+      <tr>
+        <td class="muted">${fmtDT(s.started_at)}</td>
+        <td class="muted">${fmtDT(s.finished_at) || '<i>running…</i>'}</td>
+        <td>${s.jobs_found || 0}</td>
+        <td>${s.jobs_new || 0}</td>
+        <td>${s.error ? `<span class="status-badge status-cancelled">${esc(s.error.slice(0, 60))}</span>` : '<span class="status-badge status-done">✓ done</span>'}</td>
+      </tr>`).join('');
+    document.querySelector('#scansTable tbody').innerHTML =
+      rows || '<tr><td colspan="5" class="muted">No scans yet.</td></tr>';
+  } catch (e) {
+    showToast('Failed to load scan log', true);
+  }
+}
+
+async function adminScanNow() {
+  if (!confirm('Trigger a full freelance scan now? This may take a few minutes.')) return;
+  try {
+    const r = await fetch('/api/admin/scan-now', { method: 'POST' });
+    if (r.ok) {
+      showToast('⚡ Scan triggered — refresh this tab in a few minutes');
+      setTimeout(loadScans, 4000);
+    } else {
+      showToast('Failed to trigger scan', true);
+    }
+  } catch (e) { showToast('Error: ' + e.message, true); }
+}
+
+// ============================================================
+// Boot
+// ============================================================
+checkSession();
+</script>
+
+</body>
+</html>

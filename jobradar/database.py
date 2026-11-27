@@ -238,6 +238,75 @@ CREATE TABLE IF NOT EXISTS bot_meta (
     value TEXT,
     updated_at TEXT
 );
+
+-- Admin portal accounts (2026-11) — the site owners. SEPARATE from the
+-- regular `users` table: they log in with username + password at /admin
+-- (no Telegram involvement) and get traffic analytics + store management.
+CREATE TABLE IF NOT EXISTS admin_users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    display_name TEXT,
+    created_at TEXT NOT NULL,
+    last_login_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS admin_sessions (
+    token TEXT PRIMARY KEY,
+    admin_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    FOREIGN KEY(admin_id) REFERENCES admin_users(id)
+);
+
+-- Digital products store (2026-11). Admins add/edit products from the
+-- admin portal; visitors browse them on the public /store page.
+CREATE TABLE IF NOT EXISTS products (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    description TEXT,
+    price REAL NOT NULL DEFAULT 0,
+    currency TEXT DEFAULT 'USD',
+    photo_path TEXT,
+    is_active INTEGER DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT
+);
+
+-- Store orders. Created when a visitor taps "Order" on the storefront,
+-- which deep-links them into the Telegram bot with /start order_<id>;
+-- the bot records the order here and notifies the owner accounts.
+CREATE TABLE IF NOT EXISTS store_orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL,
+    product_name TEXT,
+    telegram_user_id INTEGER,
+    telegram_username TEXT,
+    first_name TEXT,
+    chat_id INTEGER,
+    status TEXT DEFAULT 'new',      -- new | contacted | done | cancelled
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(product_id) REFERENCES products(id)
+);
+
+-- Visit analytics (2026-11). One row per page view (GET requests that are
+-- not /api/, /static/ or screenshots). Geo resolved best-effort from IP.
+CREATE TABLE IF NOT EXISTS visits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    visitor_id TEXT,                -- long-lived cookie identifying the browser
+    user_id INTEGER,                -- logged-in user (nullable for anonymous)
+    ip TEXT,
+    country_code TEXT,
+    country_name TEXT,
+    city TEXT,
+    path TEXT,
+    referrer TEXT,
+    user_agent TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_visits_created ON visits(created_at);
+CREATE INDEX IF NOT EXISTS idx_visits_visitor ON visits(visitor_id);
+CREATE INDEX IF NOT EXISTS idx_visits_user ON visits(user_id);
 """
 
 # Migrations for existing databases (idempotent — safe to run multiple times)
@@ -391,6 +460,16 @@ def init_db():
                 )
         except Exception as e:
             logger.warning(f"telegram_username backfill skipped: {e}")
+
+    # Seed the two owner accounts (idempotent) so they can always log in
+    # at /admin with the credentials the site owner chose.
+    # NOTE: deliberately OUTSIDE the `with get_conn()` block above — seeding
+    # opens its own connection, and SQLite would deadlock (database is
+    # locked) if it ran while init_db's connection still held the write lock.
+    try:
+        seed_admin_accounts()
+    except Exception as e:
+        logger.warning(f"admin seed skipped: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -1644,5 +1723,340 @@ def list_scan_log(limit: int = 20) -> List[Dict[str, Any]]:
         rows = conn.execute(
             "SELECT * FROM scan_log ORDER BY started_at DESC LIMIT ?",
             (limit,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# Admin portal accounts (2026-11) — site owners with username/password login
+# ---------------------------------------------------------------------------
+
+# The two owner accounts requested by the site owner. Seeded (idempotently)
+# on every init_db() so they always exist. Passwords are stored bcrypt-hashed.
+SEED_ADMINS = [
+    {"username": "Hassan.Mamdouh", "password": "123456", "display_name": "Hassan Mamdouh"},
+    {"username": "Mustafa.Elyan", "password": "123456", "display_name": "Mustafa Elyan"},
+]
+
+
+def seed_admin_accounts():
+    """Insert the owner accounts if they don't exist yet. Idempotent."""
+    now = datetime.utcnow().isoformat()
+    with get_conn() as conn:
+        for a in SEED_ADMINS:
+            row = conn.execute(
+                "SELECT id FROM admin_users WHERE LOWER(username)=LOWER(?)",
+                (a["username"],),
+            ).fetchone()
+            if row:
+                continue
+            conn.execute(
+                """INSERT INTO admin_users (username, password_hash, display_name, created_at)
+                   VALUES (?, ?, ?, ?)""",
+                (a["username"], hash_password(a["password"]), a["display_name"], now),
+            )
+            logger.info(f"Seeded admin account: {a['username']}")
+
+
+def verify_admin_login(username: str, password: str) -> Optional[Dict[str, Any]]:
+    """Check username+password against admin_users. Updates last_login_at on
+    success and returns the admin row; returns None on failure."""
+    if not username or not password:
+        return None
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM admin_users WHERE LOWER(username)=LOWER(?)",
+            (username.strip(),),
+        ).fetchone()
+        if not row:
+            return None
+        admin = dict(row)
+    if not verify_password(password, admin.get("password_hash") or ""):
+        return None
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE admin_users SET last_login_at=? WHERE id=?",
+            (datetime.utcnow().isoformat(), admin["id"]),
+        )
+    return admin
+
+
+def create_admin_session(admin_id: int, hours: int = 12) -> str:
+    now = datetime.utcnow().isoformat()
+    expires = (datetime.utcnow() + timedelta(hours=hours)).isoformat()
+    token = secrets.token_urlsafe(32)
+    with get_conn() as conn:
+        conn.execute(
+            """INSERT INTO admin_sessions (token, admin_id, created_at, expires_at)
+               VALUES (?, ?, ?, ?)""",
+            (token, admin_id, now, expires),
+        )
+    return token
+
+
+def get_admin_by_session(token: str) -> Optional[Dict[str, Any]]:
+    if not token:
+        return None
+    with get_conn() as conn:
+        row = conn.execute(
+            """SELECT a.* FROM admin_sessions s
+               JOIN admin_users a ON a.id = s.admin_id
+               WHERE s.token=? AND s.expires_at > ?""",
+            (token, datetime.utcnow().isoformat()),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def delete_admin_session(token: str):
+    if not token:
+        return
+    with get_conn() as conn:
+        conn.execute("DELETE FROM admin_sessions WHERE token=?", (token,))
+
+
+def cleanup_expired_sessions():
+    """Housekeeping: drop expired admin + user sessions. Cheap, run occasionally."""
+    now = datetime.utcnow().isoformat()
+    with get_conn() as conn:
+        conn.execute("DELETE FROM admin_sessions WHERE expires_at <= ?", (now,))
+        conn.execute("DELETE FROM user_sessions WHERE expires_at <= ?", (now,))
+
+
+# ---------------------------------------------------------------------------
+# Store — products (managed by admins) + orders (placed via Telegram bot)
+# ---------------------------------------------------------------------------
+
+def create_product(name: str, description: str = "", price: float = 0.0,
+                   currency: str = "USD", photo_path: str = "",
+                   is_active: bool = True) -> Dict[str, Any]:
+    now = datetime.utcnow().isoformat()
+    with get_conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO products (name, description, price, currency, photo_path,
+                                     is_active, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (name.strip(), description, float(price), currency,
+             photo_path, 1 if is_active else 0, now, now),
+        )
+        pid = cur.lastrowid
+    return get_product(pid)
+
+
+def update_product(product_id: int, **fields) -> Optional[Dict[str, Any]]:
+    """Update the given columns of a product (only provided keys)."""
+    allowed = {"name", "description", "price", "currency", "photo_path", "is_active"}
+    updates = {k: v for k, v in fields.items() if k in allowed}
+    if not updates:
+        return get_product(product_id)
+    updates["updated_at"] = datetime.utcnow().isoformat()
+    set_clause = ", ".join(f"{k}=?" for k in updates)
+    values = list(updates.values()) + [product_id]
+    with get_conn() as conn:
+        conn.execute(f"UPDATE products SET {set_clause} WHERE id=?", values)
+    return get_product(product_id)
+
+
+def delete_product(product_id: int) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM products WHERE id=?", (product_id,))
+        # keep orders rows (they snapshot product_name) but drop the link
+        conn.execute("UPDATE store_orders SET product_id=-1 WHERE product_id=?", (product_id,))
+        return cur.rowcount > 0
+
+
+def get_product(product_id: int) -> Optional[Dict[str, Any]]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM products WHERE id=?", (product_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def list_products(active_only: bool = False) -> List[Dict[str, Any]]:
+    q = "SELECT * FROM products"
+    if active_only:
+        q += " WHERE is_active=1"
+    q += " ORDER BY created_at DESC"
+    with get_conn() as conn:
+        rows = conn.execute(q).fetchall()
+        return [dict(r) for r in rows]
+
+
+def create_order(product_id: int, product_name: str,
+                 telegram_user_id: int = None, telegram_username: str = "",
+                 first_name: str = "", chat_id: int = None) -> int:
+    with get_conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO store_orders (product_id, product_name, telegram_user_id,
+                                         telegram_username, first_name, chat_id, status, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, 'new', ?)""",
+            (product_id, product_name, telegram_user_id, telegram_username,
+             first_name, chat_id, datetime.utcnow().isoformat()),
+        )
+        return cur.lastrowid
+
+
+def list_orders(limit: int = 100) -> List[Dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM store_orders ORDER BY created_at DESC LIMIT ?",
+            (min(limit, 500),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def update_order_status(order_id: int, status: str) -> bool:
+    if status not in ("new", "contacted", "done", "cancelled"):
+        return False
+    with get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE store_orders SET status=? WHERE id=?", (status, order_id)
+        )
+        return cur.rowcount > 0
+
+
+def store_stats() -> Dict[str, int]:
+    with get_conn() as conn:
+        products = conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
+        active = conn.execute(
+            "SELECT COUNT(*) FROM products WHERE is_active=1").fetchone()[0]
+        orders = conn.execute("SELECT COUNT(*) FROM store_orders").fetchone()[0]
+        new_orders = conn.execute(
+            "SELECT COUNT(*) FROM store_orders WHERE status='new'").fetchone()[0]
+        return {"total_products": products, "active_products": active,
+                "total_orders": orders, "new_orders": new_orders}
+
+
+# ---------------------------------------------------------------------------
+# Visit analytics (2026-11)
+# ---------------------------------------------------------------------------
+
+def record_visit(visitor_id: str, user_id: Optional[int], ip: str,
+                 country_code: str, country_name: str, city: str,
+                 path: str, referrer: str, user_agent: str):
+    with get_conn() as conn:
+        conn.execute(
+            """INSERT INTO visits (visitor_id, user_id, ip, country_code, country_name,
+                                   city, path, referrer, user_agent, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (visitor_id, user_id, ip, country_code, country_name, city,
+             path[:512], (referrer or "")[:512], (user_agent or "")[:256],
+             datetime.utcnow().isoformat()),
+        )
+
+
+def visit_totals() -> Dict[str, Any]:
+    now = datetime.utcnow()
+    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    week_ago = (now - timedelta(days=7)).isoformat()
+    month_ago = (now - timedelta(days=30)).isoformat()
+    with get_conn() as conn:
+        total = conn.execute("SELECT COUNT(*) FROM visits").fetchone()[0]
+        uniq = conn.execute(
+            "SELECT COUNT(DISTINCT visitor_id) FROM visits").fetchone()[0]
+        today = conn.execute(
+            "SELECT COUNT(*) FROM visits WHERE created_at >= ?",
+            (today_start,)).fetchone()[0]
+        week = conn.execute(
+            "SELECT COUNT(*) FROM visits WHERE created_at >= ?",
+            (week_ago,)).fetchone()[0]
+        month = conn.execute(
+            "SELECT COUNT(*) FROM visits WHERE created_at >= ?",
+            (month_ago,)).fetchone()[0]
+        users_total = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        users_today = conn.execute(
+            "SELECT COUNT(*) FROM users WHERE created_at >= ?",
+            (today_start,)).fetchone()[0]
+        return {
+            "total_visits": total,
+            "unique_visitors": uniq,
+            "visits_today": today,
+            "visits_week": week,
+            "visits_month": month,
+            "registered_users": users_total,
+            "new_users_today": users_today,
+        }
+
+
+def visits_by_day(days: int = 14) -> List[Dict[str, Any]]:
+    """Page views per day for the last N days (fill-in-zero days included)."""
+    since = (datetime.utcnow() - timedelta(days=days - 1)).replace(
+        hour=0, minute=0, second=0, microsecond=0)
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT SUBSTR(created_at, 1, 10) AS day, COUNT(*) AS n
+               FROM visits WHERE created_at >= ?
+               GROUP BY day ORDER BY day""",
+            (since.isoformat(),),
+        ).fetchall()
+    counts = {r["day"]: r["n"] for r in rows}
+    out = []
+    for i in range(days):
+        d = (since + timedelta(days=i)).date().isoformat()
+        out.append({"day": d, "n": counts.get(d, 0)})
+    return out
+
+
+def visits_by_country(limit: int = 10) -> List[Dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT COALESCE(NULLIF(country_code,''), '--') AS country_code,
+                      COALESCE(NULLIF(country_name,''), 'Unknown') AS country_name,
+                      COUNT(*) AS n, COUNT(DISTINCT visitor_id) AS visitors
+               FROM visits GROUP BY country_code ORDER BY n DESC LIMIT ?""",
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def top_pages(limit: int = 8) -> List[Dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT path, COUNT(*) AS n FROM visits
+               GROUP BY path ORDER BY n DESC LIMIT ?""",
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def online_visitors(minutes: int = 5) -> List[Dict[str, Any]]:
+    """Visitors seen in the last N minutes. Returns one row per visitor:
+    the logged-in user (if any) + country + the page they're on + last seen."""
+    since = (datetime.utcnow() - timedelta(minutes=minutes)).isoformat()
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT v.visitor_id, v.user_id, v.path, v.country_code, v.country_name,
+                      v.created_at, u.username, u.first_name, u.email
+               FROM visits v
+               LEFT JOIN users u ON u.id = v.user_id
+               WHERE v.created_at >= ?
+               ORDER BY v.created_at DESC""",
+            (since,),
+        ).fetchall()
+    seen = set()
+    out = []
+    for r in rows:
+        key = r["visitor_id"] or f"anon-{r['created_at']}"
+        if key in seen:
+            continue
+        seen.add(key)
+        d = dict(r)
+        seconds = max(0, int((datetime.utcnow() - datetime.fromisoformat(
+            r["created_at"])).total_seconds()))
+        if seconds < 60:
+            d["last_seen_ago"] = f"{seconds}s ago"
+        elif seconds < 3600:
+            d["last_seen_ago"] = f"{seconds // 60}m ago"
+        else:
+            d["last_seen_ago"] = f"{seconds // 3600}h ago"
+        out.append(d)
+    return out
+
+
+def recent_visits(limit: int = 60) -> List[Dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT v.*, u.username, u.first_name
+               FROM visits v LEFT JOIN users u ON u.id = v.user_id
+               ORDER BY v.created_at DESC LIMIT ?""",
+            (min(limit, 300),),
         ).fetchall()
         return [dict(r) for r in rows]

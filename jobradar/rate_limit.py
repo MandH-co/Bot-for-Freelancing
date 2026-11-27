@@ -82,7 +82,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         # Try to read user id from session cookie — cheap, no DB call here
         # (We just key by cookie hash to avoid DB lookups on every request.)
-        cookie = request.cookies.get("session") or ""
+        # 2026-11: the admin portal's admin_session cookie also counts as an
+        # authenticated caller — otherwise portal admins would be throttled
+        # with the anonymous per-IP budget while managing the store.
+        cookie = request.cookies.get("session") or request.cookies.get("admin_session") or ""
         if cookie:
             key = f"user:{cookie[:24]}"  # first 24 chars is enough entropy
             limit = _AUTH_LIMIT
