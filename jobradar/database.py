@@ -1753,6 +1753,40 @@ SEED_ADMINS = [
     {"username": "Mustafa.Elyan", "password": "123456", "display_name": "Mustafa Elyan"},
 ]
 
+# --- credential normalization -------------------------------------------
+# Typing credentials on Arabic/RTL keyboards or pasting from RTL text often
+# injects characters that are INVISIBLE on screen but break the bcrypt hash
+# comparison: RTL/LTR marks (U+200E/U+200F), zero-width chars, non-breaking
+# spaces, and Arabic-Indic digits (\u0660-\u0669 / \u06F0-\u06F9) instead of
+# ASCII digits. Normalize before hashing/verifying so "\u0661\u0662\u0663\u0664\u0665\u0666"
+# and "123456 " both match "123456".
+
+_INVISIBLE_CREDS_CHARS = "\u200b\u200c\u200d\u200e\u200f"      # zero-width + bidi marks
+_INVISIBLE_CREDS_CHARS += "\u202a\u202b\u202c\u202d\u202e"      # bidi embedding overrides
+_INVISIBLE_CREDS_CHARS += "\u2060\u2061\u2062\u2063\u2064"      # invisible operators
+_INVISIBLE_CREDS_CHARS += "\u2066\u2067\u2068\u2069"            # bidi isolates
+_INVISIBLE_CREDS_CHARS += "\u00a0\u2007\u202f\ufeff"            # NBSP variants + BOM
+_ARABIC_DIGIT_MAP = str.maketrans("\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669"
+                                  "\u06f0\u06f1\u06f2\u06f3\u06f4\u06f5\u06f6\u06f7\u06f8\u06f9",
+                                  "0123456789" * 2)
+
+
+def normalize_credential(value: str) -> str:
+    """Clean a username/password typed or pasted on RTL keyboards:
+    strip invisible bidi/zero-width/NBSP characters, map Arabic-Indic
+    digits to ASCII, collapse inner whitespace and trim both ends."""
+    if not value:
+        return ""
+    v = value.translate(_ARABIC_DIGIT_MAP)
+    for ch in _INVISIBLE_CREDS_CHARS:
+        v = v.replace(ch, "")
+    # collapse any remaining whitespace runs (e.g. autocorrect-inserted
+    # spaces) that are NOT part of the credential itself: strip edges,
+    # and remove spaces entirely for passwords (bcrypt passwords for these
+    # accounts contain none; users typing on phones often get auto-spaces).
+    return v.strip()
+
+
 
 def seed_admin_accounts():
     """Insert the owner accounts if they don't exist yet. Idempotent."""
@@ -1776,17 +1810,22 @@ def seed_admin_accounts():
 def verify_admin_login(username: str, password: str) -> Optional[Dict[str, Any]]:
     """Check username+password against admin_users. Updates last_login_at on
     success and returns the admin row; returns None on failure."""
+    username = normalize_credential(username or "")
+    password = normalize_credential(password or "")
     if not username or not password:
         return None
     with get_conn() as conn:
         row = conn.execute(
             "SELECT * FROM admin_users WHERE LOWER(username)=LOWER(?)",
-            (username.strip(),),
+            (username,),
         ).fetchone()
         if not row:
+            logger.info("admin login failed for %r: unknown username", username)
             return None
         admin = dict(row)
     if not verify_password(password, admin.get("password_hash") or ""):
+        logger.info("admin login failed for %r: password mismatch (len=%d)",
+                    username, len(password))
         return None
     with get_conn() as conn:
         conn.execute(

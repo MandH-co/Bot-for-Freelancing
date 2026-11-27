@@ -509,6 +509,18 @@ function visitorLabel(v) {
 // ============================================================
 // Auth
 // ============================================================
+// Credentials typed/pasted on Arabic or RTL keyboards often carry invisible
+// characters (RTL marks, zero-width spaces, NBSP) or Arabic-Indic digits
+// (١٢٣٤٥٦) that look identical to ASCII on screen. Normalize before sending.
+const _AR_DIGITS = {'٠':'0','١':'1','٢':'2','٣':'3','٤':'4','٥':'5','٦':'6','٧':'7','٨':'8','٩':'9',
+                    '۰':'0','۱':'1','۲':'2','۳':'3','۴':'4','۵':'5','۶':'6','۷':'7','۸':'8','۹':'9'};
+function _cleanCred(s) {
+  return (s || '')
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\u00A0\u2007\u202F\uFEFF]/g, '')
+    .replace(/[٠-٩۰-۹]/g, d => _AR_DIGITS[d])
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 async function adminLogin() {
   const btn = document.getElementById('loginBtn');
   const err = document.getElementById('loginError');
@@ -519,8 +531,8 @@ async function adminLogin() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        username: document.getElementById('adminUsername').value.trim(),
-        password: document.getElementById('adminPassword').value,
+        username: _cleanCred(document.getElementById('adminUsername').value),
+        password: _cleanCred(document.getElementById('adminPassword').value),
       }),
     });
     if (!r.ok) {
