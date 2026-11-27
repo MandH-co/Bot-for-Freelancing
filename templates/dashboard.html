@@ -1321,6 +1321,11 @@
         <button class="ghost" onclick="showLoginView('signup')">Sign up</button>
       </div>
 
+      <a href="/admin" class="admin-portal-link"
+         style="display:block;text-align:center;margin-top:10px;font-size:13px;opacity:.75;text-decoration:none;">
+        🛡️ Site owner? Open the Admin portal →
+      </a>
+
       <div class="login-divider"><span>more options</span></div>
 
       <div class="login-row">
@@ -2277,6 +2282,11 @@ async function submitSignin() {
     }
     const data = res.data || {};
     showToast(data.message || 'Signed in successfully', 'success');
+    if (data.admin && data.redirect) {
+      // Site owner credentials — go straight to the admin portal
+      setTimeout(() => { window.location.href = data.redirect; }, 600);
+      return;
+    }
     await refreshUser();
   } catch (e) {
     const msg = (e && e.message) ? e.message : 'unexpected error';

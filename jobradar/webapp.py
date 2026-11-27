@@ -478,6 +478,24 @@ async def api_login(req: LoginRequest, response: Response):
     if not identifier or not password:
         raise HTTPException(400, "Username/email and password are required.")
 
+    # Site owners (Hassan.Mamdouh / Mustafa.Elyan) can log in through this
+    # same form — recognize them and route them straight into the admin
+    # portal (/admin) with a portal session cookie.
+    admin = verify_admin_login(identifier, password)
+    if admin:
+        admin_token = create_admin_session(admin["id"], hours=12)
+        response.set_cookie(
+            "admin_session", admin_token, httponly=True,
+            max_age=60 * 60 * 12, samesite="lax",
+        )
+        return {
+            "ok": True,
+            "admin": True,
+            "redirect": "/admin",
+            "message": (f"Welcome back, {admin.get('display_name') or admin['username']} — "
+                        "opening the admin portal…"),
+        }
+
     # Look up the user by email first, then by username
     user = None
     if "@" in identifier:
