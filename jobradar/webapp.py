@@ -76,7 +76,9 @@ from .database import (
 )
 from .visits import start_visit_writer, stop_visit_writer, track_visit
 from .scheduler import start_scheduler, stop_scheduler, run_scan_and_pipeline, run_scheduled_searches
-from .telegram_bot import send_text, send_login_code_to_user, send_registration_code_to_user
+from .telegram_bot import (send_text, send_login_code_to_user,
+                           send_registration_code_to_user,
+                           broadcast_new_product, broadcast_store_catalog)
 from .rate_limit import RateLimitMiddleware
 from .email_notify import send_email, build_job_alert_html
 
@@ -1883,6 +1885,7 @@ async def api_admin_list_products(request: Request):
 @app.post("/api/admin-portal/products")
 async def api_admin_add_product(
     request: Request,
+    background_tasks: BackgroundTasks,
     name: str = Form(...),
     price: float = Form(...),
     description: str = Form(""),
@@ -1902,7 +1905,14 @@ async def api_admin_add_product(
         currency=currency, photo_path=photo_path,
         is_active=_parse_bool(is_active),
     )
-    return {"ok": True, "product": product}
+    # 2026-11: push the new item to every registered Telegram user right away
+    # (only when it is visible in the store). Runs in the background so the
+    # admin's request returns instantly.
+    broadcasted = False
+    if product and product.get("is_active"):
+        background_tasks.add_task(broadcast_new_product, product)
+        broadcasted = True
+    return {"ok": True, "product": product, "broadcasted": broadcasted}
 
 
 @app.put("/api/admin-portal/products/{product_id}")
@@ -1972,3 +1982,23 @@ async def api_admin_order_status(order_id: int, request: Request):
 async def api_store_products():
     return {"products": list_products(active_only=True),
             "telegram_bot_username": settings.TELEGRAM_BOT_USERNAME}
+
+
+# ---------------------------------------------------------------------------
+# Store broadcasts (2026-11)
+# ---------------------------------------------------------------------------
+
+@app.post("/api/admin-portal/broadcast-store")
+async def api_admin_broadcast_store(request: Request,
+                                    background_tasks: BackgroundTasks):
+    """Manually push the full store catalog to every registered Telegram user.
+    (The scheduler also does this automatically twice a day.)"""
+    await require_portal_admin(request)
+    active = list_products(active_only=True)
+    if not active:
+        raise HTTPException(400, "The store has no active products to broadcast")
+    background_tasks.add_task(broadcast_store_catalog, "manual")
+    return {"ok": True,
+            "message": f"Broadcast started — {len(active)} active product(s) are being "
+                       f"sent to every registered Telegram user.",
+            "products": len(active)}

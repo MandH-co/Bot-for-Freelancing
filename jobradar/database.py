@@ -895,6 +895,21 @@ def list_users() -> List[Dict[str, Any]]:
         return [dict(r) for r in rows]
 
 
+def list_broadcast_chat_ids() -> List[int]:
+    """Every Telegram chat_id the bot can message — i.e. users who have sent
+    /start to the bot at least once (so a chat_id was recorded).
+
+    Used by the store broadcasts: twice-daily catalog + new-product pushes.
+    Deduplicated and ordered for deterministic send order."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT DISTINCT telegram_chat_id FROM users
+               WHERE telegram_chat_id IS NOT NULL AND telegram_chat_id > 0
+               ORDER BY telegram_chat_id"""
+        ).fetchall()
+        return [int(r["telegram_chat_id"]) for r in rows]
+
+
 # ---------------------------------------------------------------------------
 # Scan log
 # ---------------------------------------------------------------------------

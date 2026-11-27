@@ -17,6 +17,7 @@ Bot /start command:
 import asyncio
 import json
 import logging
+import os
 from typing import Optional
 
 import httpx
@@ -28,6 +29,7 @@ from .database import (
     create_registration_code,
     get_bot_meta, set_bot_meta,
     get_product, create_order,  # store orders (2026-11)
+    list_products, list_broadcast_chat_ids,  # store broadcasts (2026-11)
 )
 
 logger = logging.getLogger(__name__)
@@ -1087,6 +1089,129 @@ async def send_registration_code_to_user(username: str) -> dict:
     if not sent:
         return {"ok": False, "error": "Failed to send code via Telegram. Try again in a moment."}
     return {"ok": True, "bot_username": bot_username}
+
+
+# ---------------------------------------------------------------------------
+# Store broadcasts (2026-11)
+#
+#   * broadcast_new_product  — fired automatically when an admin adds a new
+#     product in the admin portal; every registered user gets it immediately.
+#   * broadcast_store_catalog — fired twice daily by the scheduler; sends the
+#     current catalog of active products to every registered user.
+#
+# "Registered user" = anyone who has ever sent /start to the bot (so we have
+# their chat_id). Send failures (user blocked the bot, deactivated account)
+# are logged and skipped — one bad chat never aborts the whole broadcast.
+# ---------------------------------------------------------------------------
+
+_BROADCAST_MSG_DELAY = 0.35   # seconds between sends (~3 msg/s, well under limits)
+_BROADCAST_CATALOG_MAX = 10   # cap items in a scheduled catalog push
+
+
+def _product_photo_fs_path(photo_path: str) -> str:
+    """Map a product's public URL (/static/product_photos/x.jpg) to its
+    filesystem path so send_photo can attach it."""
+    if not photo_path:
+        return ""
+    if photo_path.startswith("/static/"):
+        project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        return os.path.join(project_root, photo_path.lstrip("/"))
+    return photo_path
+
+
+def _store_link() -> str:
+    url = (settings.WEBAPP_PUBLIC_URL or "").rstrip("/")
+    return f"{url}/store" if url else "/store"
+
+
+def _product_caption(product: dict, header: str = "") -> str:
+    """Telegram caption for one product, with a tappable order deep-link."""
+    price_txt = f"{float(product.get('price') or 0):g} {product.get('currency') or 'USD'}"
+    desc = (product.get("description") or "").strip()
+    bot = settings.TELEGRAM_BOT_USERNAME or ""
+    order_link = f"https://t.me/{bot}?start=order_{product['id']}" if bot else _store_link()
+    lines = []
+    if header:
+        lines.append(header + "\n")
+    lines.append(f"🛍 <b>{product['name']}</b> — 💰 {price_txt}")
+    if desc:
+        lines.append(f"\n{desc[:700]}")
+    lines.append(
+        f"\n\n🛒 <a href=\"{order_link}\">Order in one tap</a>  ·  "
+        f"🌐 <a href=\"{_store_link()}\">Browse the store</a>"
+    )
+    return "\n".join(lines)
+
+
+async def _send_product_to_chat(chat_id: int, product: dict, header: str = "") -> bool:
+    """Send one product (photo when available, text otherwise) to a chat."""
+    fs_path = _product_photo_fs_path(product.get("photo_path") or "")
+    return await send_photo(chat_id, fs_path, _product_caption(product, header))
+
+
+async def _broadcast(fn, header: str = "") -> dict:
+    """Core fan-out loop: run `fn(chat_id)` for every registered chat."""
+    chat_ids = list_broadcast_chat_ids()
+    sent, failed = 0, 0
+    for cid in chat_ids:
+        try:
+            ok = await fn(cid)
+        except Exception as e:
+            logger.warning(f"broadcast to {cid} errored: {e}")
+            ok = False
+        if ok:
+            sent += 1
+        else:
+            failed += 1
+        await asyncio.sleep(_BROADCAST_MSG_DELAY)
+    logger.info(f"Broadcast done ({header or 'store'}): sent={sent} failed={failed} "
+                f"total={len(chat_ids)}")
+    return {"ok": True, "sent": sent, "failed": failed,
+            "total": len(chat_ids), "skipped": not chat_ids}
+
+
+async def broadcast_new_product(product: dict) -> dict:
+    """Send ONE newly-added product to every registered user, immediately."""
+    if not settings.TELEGRAM_BOT_TOKEN:
+        logger.info("broadcast_new_product skipped — bot token not configured")
+        return {"ok": False, "reason": "bot_not_configured"}
+    product = product or {}
+    if not product.get("id"):
+        return {"ok": False, "reason": "no_product"}
+    header = "🆕 <b>New in our store!</b>"
+    return await _broadcast(lambda cid: _send_product_to_chat(cid, product, header),
+                            header=f"new product #{product['id']}")
+
+
+async def broadcast_store_catalog(reason: str = "scheduled") -> dict:
+    """Send the FULL catalog of active products to every registered user.
+    Called twice daily by the scheduler and via the admin portal button."""
+    if not settings.TELEGRAM_BOT_TOKEN:
+        logger.info("broadcast_store_catalog skipped — bot token not configured")
+        return {"ok": False, "reason": "bot_not_configured"}
+    products = [p for p in list_products(active_only=True)][: _BROADCAST_CATALOG_MAX]
+    if not products:
+        logger.info("broadcast_store_catalog skipped — no active products")
+        return {"ok": False, "reason": "no_products"}
+
+    intro = (
+        f"🛍 <b>{settings.APP_NAME} store — today's items</b>\n"
+        f"<i>{len(products)} digital product(s) — tap any item to order, "
+        f"or browse the store on the website.</i>\n"
+        f"🌐 {_store_link()}"
+    )
+
+    async def _send_all(cid: int) -> bool:
+        ok_intro = await send_text(cid, intro)
+        await asyncio.sleep(_BROADCAST_MSG_DELAY)
+        ok_items = True
+        for p in products:
+            r = await _send_product_to_chat(cid, p)
+            ok_items = ok_items and r
+            await asyncio.sleep(_BROADCAST_MSG_DELAY)
+        return ok_intro and ok_items
+
+    return await _broadcast(_send_all, header=f"catalog({reason}, {len(products)} items)")
 
 
 async def poll_updates():

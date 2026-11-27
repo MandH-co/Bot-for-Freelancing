@@ -343,9 +343,18 @@
   <!-- ===== Store tab ===== -->
   <div class="panel glass" id="panel-store">
     <h2>🛒 Digital Products Store</h2>
-    <p class="section-note">Products appear instantly on the public <a href="/store" target="_blank">store page</a> — buyers order via the Telegram bot and the order lands here.</p>
+    <p class="section-note">Products appear instantly on the public <a href="/store" target="_blank">store page</a> — buyers order via the Telegram bot and the order lands here.
+    Every NEW visible product is pushed to all registered Telegram users automatically, and the full catalog is re-sent twice daily (11:00 &amp; 19:00 Cairo time).</p>
 
     <div class="cards" id="storeCards" style="margin-bottom:18px;"></div>
+
+    <div style="margin-bottom:18px; padding:14px 18px; border-radius:12px; border:1px solid rgba(var(--border-rgb), 0.08); display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
+      <div style="flex:1; min-width:220px;">
+        <b style="font-size:13.5px;">📣 Broadcast the store catalog</b>
+        <div class="muted" style="font-size:12px; margin-top:3px;">Send all visible products right now to every registered Telegram user (in addition to the automatic twice-daily push).</div>
+      </div>
+      <button class="btn primary" id="broadcastStoreBtn" onclick="broadcastStoreCatalog()">📣 Send catalog to users now</button>
+    </div>
 
     <div class="store-form" id="productFormCard">
       <h3 id="formTitle">➕ Add a product</h3>
@@ -840,6 +849,24 @@ function renderOrders() {
     rows || '<tr><td colspan="6" class="muted">No orders yet — they arrive here when someone taps "Order" in the store.</td></tr>';
 }
 
+async function broadcastStoreCatalog() {
+  const btn = document.getElementById('broadcastStoreBtn');
+  btn.disabled = true;
+  const old = btn.textContent;
+  btn.textContent = '📣 Sending…';
+  try {
+    const r = await fetch('/api/admin-portal/broadcast-store', { method: 'POST' });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast(d.detail || 'Broadcast failed', true); return; }
+    showToast(d.message || 'Broadcast started');
+  } catch (e) {
+    showToast('Error: ' + e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+}
+
 async function setOrderStatus(orderId, status) {
   try {
     const r = await fetch(`/api/admin-portal/orders/${orderId}/status`, {
@@ -891,7 +918,11 @@ async function saveProduct() {
       { method: editId ? 'PUT' : 'POST', body: fd });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { showToast(d.detail || 'Save failed', true); return; }
-    showToast(editId ? 'Product updated ✓' : 'Product added ✓ — it is now live on the store');
+    if (!editId && d.broadcasted) {
+      showToast('Product added ✓ — live on the store AND being sent to all registered Telegram users now');
+    } else {
+      showToast(editId ? 'Product updated ✓' : 'Product added ✓ — it is now live on the store');
+    }
     resetForm();
     loadStore();
   } catch (e) {

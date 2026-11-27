@@ -16,7 +16,7 @@ from apscheduler.triggers.cron import CronTrigger
 
 from .config import settings, COUNTRIES, CATEGORIES
 from .pipeline import run_pipeline
-from .telegram_bot import poll_updates, send_text
+from .telegram_bot import poll_updates, send_text, broadcast_store_catalog
 from .database import (
     list_scheduled_searches, touch_saved_search_notified, log_digest,
     list_jobs, get_user_settings, list_users,
@@ -147,6 +147,21 @@ def get_scheduler() -> AsyncIOScheduler:
                 )
             except ValueError:
                 logger.warning(f"Invalid scan hour: {h}")
+        # 2026-11: store catalog broadcast — the bot sends the current store
+        # items to every registered Telegram user at each configured hour
+        # (default twice daily at 11:00 and 19:00 Cairo time).
+        store_hours = [h.strip() for h in (settings.STORE_BROADCAST_HOURS or "").split(",")]
+        for h in store_hours:
+            try:
+                _scheduler.add_job(
+                    broadcast_store_catalog,
+                    CronTrigger(hour=int(h), minute=0),
+                    args=["scheduled"],
+                    id=f"store_broadcast_{h}",
+                    replace_existing=True,
+                )
+            except ValueError:
+                logger.warning(f"Invalid store broadcast hour: {h}")
         # Phase 3: daily scheduled-search digests at 09:00
         _scheduler.add_job(
             run_scheduled_searches,
@@ -164,6 +179,7 @@ def get_scheduler() -> AsyncIOScheduler:
             replace_existing=True,
         )
         logger.info(f"Scheduler configured: scans at hours {hours} ({settings.SCAN_CRON_TZ}); "
+                    f"store broadcasts at hours {store_hours}; "
                     f"digests daily@09:00 and weekly Mon@09:00")
     return _scheduler
 

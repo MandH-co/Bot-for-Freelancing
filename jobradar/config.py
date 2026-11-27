@@ -1073,6 +1073,11 @@ class Settings:
     SCAN_CRON_HOURS: str = os.getenv("SCAN_CRON_HOURS", "8,20")
     SCAN_CRON_TZ: str = os.getenv("SCAN_CRON_TZ", "Africa/Cairo")
 
+    # Store catalog broadcast (2026-11): the bot sends the current store items
+    # to every registered Telegram user at each hour listed here (twice daily
+    # by default). Comma-separated 0–23 hours, in SCAN_CRON_TZ.
+    STORE_BROADCAST_HOURS: str = os.getenv("STORE_BROADCAST_HOURS", "11,19")
+
     HEADLESS: bool = os.getenv("HEADLESS", "true").lower() == "true"
     PAGE_TIMEOUT_MS: int = int(os.getenv("PAGE_TIMEOUT_MS", "30000"))
     USER_AGENT: str = os.getenv(
