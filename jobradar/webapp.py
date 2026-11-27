@@ -1085,7 +1085,7 @@ async def api_stats():
 @app.get("/health")
 async def health():
     """Lightweight healthcheck — no DB access. Railway hits this every few seconds."""
-    return {"status": "ok", "version": "3.1.0"}
+    return {"status": "ok", "version": "3.2.0"}
 
 
 @app.get("/api/diagnostics")
