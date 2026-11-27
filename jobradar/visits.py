@@ -18,7 +18,7 @@ import queue
 import threading
 from typing import Optional, Tuple
 
-import requests
+import httpx
 
 from .database import record_visit
 
@@ -42,7 +42,7 @@ def _is_private_ip(ip: str) -> bool:
 def _lookup_ip_api(ip: str) -> Tuple[str, str, str]:
     """Return (country_code, country_name, city) via the free ip-api service."""
     try:
-        r = requests.get(
+        r = httpx.get(
             f"http://ip-api.com/json/{ip}",
             params={"fields": "status,country,countryCode,city"},
             timeout=3,
