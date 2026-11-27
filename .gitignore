@@ -45,3 +45,6 @@ agent-ctx/
 *.sqlite
 *.sqlite3
 tool-results/
+
+# user-uploaded product photos (ephemeral runtime data)
+static/product_photos/
