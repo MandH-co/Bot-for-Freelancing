@@ -31,6 +31,33 @@ you can interfere and chat *as* the bot.
 - `/myid` shows a user's Telegram ID (needed for `/addowner <id>`).
 - `/reply <user_id> <text>` answers a user without a forwarded message.
 
+## Admin portal (`/admin`)
+
+- Two admin accounts are seeded automatically: **Hassan.Mamdouh** and
+  **Mustafa.Elyan** (password set at seed time — change via the portal).
+- **Live analytics**: currently-active users (10-minute activity window),
+  total website visits, and a per-region visit breakdown chart
+  (which places visit the site the most).
+- **Digital products store management**: add products with a photo, price,
+  description and currency; edit/retire them; see buyer orders with a status
+  workflow (new / contacted / done / cancelled).
+
+## Store for users (`/store`)
+
+- Every logged-in user sees a **store square parallel to the "Choose your
+  field" picker (to its right)** on the Scan tab, previewing up to 6 products
+  with a link to open the full store page.
+- The store page lists all active products (photo, price, description);
+  **Order** deep-links into the bot (`?start=order_<id>`), which records the
+  order and notifies the owners.
+
+## Bot broadcasts
+
+- **Twice daily** (11:00 & 19:00 Africa/Cairo by default, `STORE_BROADCAST_HOURS`)
+  the bot messages every registered user with the current store items.
+- **Whenever a new product is added** via the admin portal, the bot pushes it
+  to all registered users immediately.
+
 ## Dashboard
 
 - **Light (white) theme by default**, dark mode via the floating 🌙 toggle (bottom-left) —
